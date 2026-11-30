@@ -515,3 +515,475 @@ function omDay(om, date, hours, cloudMap = {}) {
   const mm = rows.map(r => r.mm).filter(v => v != null);
   const cloudH = {}; for (const r of rows) if (r.cloud != null) cloudH[r.h] = Math.round(r.cloud);
   return {feelsH, tempH, rhH, windH, feelsLow: s.low, feelsAvg: s.avg, sky, cloudH, sun: sky == null ? null : 100 - sky,
+          rain: smoothedPeak(rain), wind: w.length ? Math.round(Math.max(...w)) : null,
+          dirs: rows.map(r => r.dir).filter(v => v != null), precipIn: mm.length ? mm.reduce((a, x) => a + x, 0) / 25.4 : null};
+}
+
+/* --------------------------------------------------------------- blending */
+const rnd = x => x == null ? null : Math.round(x);
+function blend(a, b, w = BLEND_NWS) {
+  if (a != null && b != null) return a * w + b * (1 - w);
+  return a != null ? a : b;
+}
+function mergeHourly(n, o, w = BLEND_NWS) {
+  const out = {};
+  for (const h of [...new Set([...Object.keys(n || {}), ...Object.keys(o || {})])].sort((x, y) => x - y)) {
+    const a = n?.[h], b = o?.[h];
+    out[h] = (a != null && b != null) ? Math.round(a * w + b * (1 - w)) : (a != null ? a : b);
+  }
+  return out;
+}
+function resolve(n, o, dOut, extras = {}) {
+  n = n || {}; o = o || {};
+  const long = dOut >= 4;
+  const wTemp = long ? BLEND_NWS_TEMP_LONG : BLEND_NWS_TEMP;
+  const wSky = long ? BLEND_NWS_SKY_LONG : BLEND_NWS_SKY;
+  const wWind = BLEND_NWS_WIND;
+  const {hrrr = null, nbm = null, hourlyRain = null} = extras;
+  const nwsFam = (dOut === 0 ? [n.rain, hourlyRain] : [n.rain]).filter(x => x != null);
+  const omFam = (dOut <= 2 ? [o.rain, hrrr, nbm] : [o.rain]).filter(x => x != null);
+  const fams = [nwsFam, omFam].filter(f => f.length).map(f => f.reduce((a, x) => a + x, 0) / f.length);
+  const rain = fams.length ? fams.reduce((a, x) => a + x, 0) / fams.length : null;
+  const valid = [...nwsFam, ...omFam];
+  const rainSpread = valid.length ? {min: Math.min(...valid), max: Math.max(...valid), count: valid.length} : null;
+  const sky = blend(n.sky, o.sky, wSky);
+  const tempH = mergeHourly(n.tempH, o.tempH, wTemp);
+  const rhH = mergeHourly(n.rhH, o.rhH, wTemp);
+  const windH = mergeHourly(n.windH, o.windH, wWind);
+  const feelsHourly = {};
+  for (const h of Object.keys(tempH)) {
+    feelsHourly[h] = Math.round(feelsLikeF(tempH[h], rhH[h] ?? null, windH[h] ?? null));
+  }
+  const fvals = Object.values(feelsHourly);
+  const tvals = Object.values(tempH);
+  const feelsLow = fvals.length ? Math.min(...fvals) : rnd(blend(n.feelsLow, o.feelsLow, wTemp));
+  const feelsAvg = fvals.length ? Math.round(avg(fvals)) : rnd(blend(n.feelsAvg, o.feelsAvg, wTemp));
+  const peak = tvals.length ? Math.max(...tvals) : feelsAvg;
+  const low = tvals.length ? Math.min(...tvals) : feelsLow;
+  return {feelsAvg, feelsLow, peak, low, wind: rnd(blend(n.wind, o.wind, wWind)), rain, rainSpread, sky, feelsHourly};
+}
+
+/* --------------------------------------------------------------- decision */
+function decide({avgFeels, wind, rain, sun, feelsLow, redTide, precipWhy}) {
+  const nogo = [];
+  let radarIdx = -1;
+  const missing = [["feels", avgFeels], ["coldest hour", feelsLow], ["wind", wind], ["rain", rain], ["sun", sun]]
+    .filter(([, v]) => v == null).map(([k]) => k);
+  if (avgFeels != null && avgFeels < GO_AVG_FEELS_MIN) nogo.push(`feels ${avgFeels.toFixed(0)}° < ${GO_AVG_FEELS_MIN}°`);
+  if (feelsLow != null && feelsLow < GO_FEELS_LOW_MIN) nogo.push(`coldest hour ${feelsLow.toFixed(0)}° < ${GO_FEELS_LOW_MIN}°`);
+  if (wind != null && wind >= GO_WIND_NOGO) nogo.push(`wind ${wind.toFixed(0)} ≥ ${GO_WIND_NOGO} mph`);
+  if (rain != null && rain >= GO_RAIN_NOGO) { nogo.push(`rain ${rain.toFixed(0)}% ≥ ${GO_RAIN_NOGO}%`); radarIdx = nogo.length - 1; }
+  if (sun != null && sun < GO_SUN_MIN) nogo.push(`sun ${sun.toFixed(0)}% < ${GO_SUN_MIN}%`);
+  if (precipWhy) { nogo.push(precipWhy); radarIdx = nogo.length - 1; }
+  if (radarIdx >= 0) nogo[radarIdx] += " (check radar)";
+  if (redTide === "moderate" || redTide === "severe") nogo.push(`red tide ${redTide}`);
+  if (nogo.length) return {label: "NO-GO", why: nogo.join("; ")};
+  if (missing.length) return {label: "UNKNOWN", why: "missing: " + missing.join(", ")};
+  return {label: "GO", why: "all clear"};
+}
+
+const CLOSE_FEELS = 2, CLOSE_WIND = 2, CLOSE_RAIN = 5, CLOSE_SUN = 5;
+function closeCalls({avgFeels, feelsLow, wind, rain, sun}) {
+  const out = [];
+  if (avgFeels != null && avgFeels >= GO_AVG_FEELS_MIN && avgFeels < GO_AVG_FEELS_MIN + CLOSE_FEELS) out.push(`feels ${avgFeels.toFixed(0)}° (limit ${GO_AVG_FEELS_MIN}°)`);
+  if (feelsLow != null && feelsLow >= GO_FEELS_LOW_MIN && feelsLow < GO_FEELS_LOW_MIN + CLOSE_FEELS) out.push(`coldest hour ${feelsLow.toFixed(0)}° (limit ${GO_FEELS_LOW_MIN}°)`);
+  if (wind != null && wind >= GO_WIND_NOGO - CLOSE_WIND && wind < GO_WIND_NOGO) out.push(`wind ${wind.toFixed(0)} mph (limit ${GO_WIND_NOGO})`);
+  if (rain != null && rain >= GO_RAIN_NOGO - CLOSE_RAIN && rain < GO_RAIN_NOGO) out.push(`rain ${rain.toFixed(0)}% (limit ${GO_RAIN_NOGO}%)`);
+  if (sun != null && sun >= GO_SUN_MIN && sun < GO_SUN_MIN + CLOSE_SUN) out.push(`sun ${sun.toFixed(0)}% (limit ${GO_SUN_MIN}%)`);
+  return out;
+}
+
+/* ----------------------------------------------------------- beach pipeline */
+async function fetchBeachData(b) {
+  const om = await fetchOM(b);
+  const [hrrr, nbm, rt, nwsRaw, hourly, cloudMap] = await Promise.all([
+    fetchHRRR(b), fetchNBM(b), fetchRedTide(b), fetchNWS(b), fetchNWSHourly(b), fetchCloud(b)
+  ]);
+  return {om, hrrr, nbm, rt, nwsRaw, hourly, cloudMap};
+}
+function computeRows(b, data, dates, win) {
+  const {om, hrrr, nbm, rt, nwsRaw, hourly, cloudMap} = data;
+  const sunrise = {};
+  (om?.daily?.time || []).forEach((d, i) => {
+    const s = om.daily.sunrise?.[i]; if (s) { const [hh, mm] = s.split("T")[1].split(":"); sunrise[d] = +hh + (+mm) / 60; }
+  });
+  return dates.map(date => {
+    const dOut = daysOut(date);
+    const hours = windowHours(sunrise[date] ?? null, win);
+    const prev = etParts(new Date(Date.parse(date + "T12:00:00Z") - 86400000)).date;
+    const n = nwsDay(nwsRaw, date, hours, prev), o = omDay(om, date, hours, cloudMap);
+    const hr = modelWindowRain(hrrr, date, hours), nb = modelWindowRain(nbm, date, hours);
+    const hourlyRain = dOut === 0 ? nwsHourlyWindowRain(hourly, date, hours) : null;
+    const u = resolve(n, o, dOut, {hrrr: hr, nbm: nb, hourlyRain});
+    const sun = u.sky == null ? null : Math.max(0, 100 - Math.round(u.sky));
+    const rt_sev = rt.status === "detected" ? rt.severity : null;
+    const imm = dOut === 0 ? precipImminent(hourly, date, hours) : {flag: false, why: ""};
+    const passed = dOut === 0 && etParts(new Date()).hour > Math.max(...hours);
+    const rainCall = u.rain == null ? null : Math.round(u.rain);
+    const d = decide({avgFeels: u.feelsAvg, wind: u.wind, rain: rainCall, sun,
+                      feelsLow: u.feelsLow, redTide: rt_sev, precipWhy: imm.flag ? imm.why : null});
+    let coldH = null, coldV = Infinity;
+    for (const [h, v] of Object.entries(u.feelsHourly)) if (v < coldV) { coldV = v; coldH = +h; }
+    const call = passed ? {label: "PASSED", why: "window has ended"} : d;
+    const wdir = avgDir([...(n?.dirs || []), ...(o?.dirs || [])]);
+    const ch = mergeHourly(n?.skyH, o?.cloudH), h0 = hours[0], h1 = hours[hours.length - 1];
+    const cloudTrend = hours.length > 1 && ch[h0] != null && ch[h1] != null
+      ? {a: Math.max(0, 100 - Math.round(ch[h0])), b: Math.max(0, 100 - Math.round(ch[h1])), h0, h1} : null;
+    return {date, hours, winEnd: win[1], n, o, u, sun, rain: rainCall,
+            hrrr: hr, nbm: nb, hourlyRain, coldH,
+            close: call.label === "GO" ? closeCalls({avgFeels: u.feelsAvg, feelsLow: u.feelsLow, wind: u.wind, rain: rainCall, sun}) : [],
+            thunder: thunderInWindow(hourly, date, hours), precipIn: o?.precipIn ?? null,
+            windDir: wdir, windTag: windTag(wdir, b.onshore), cloudTrend, ...call};
+  });
+}
+async function evaluateBeach(b, dates, win = [WIN_START, WIN_END]) {
+  const data = await fetchBeachData(b);
+  return buildResult(b, data, dates, win);
+}
+function buildResult(b, data, dates, win) {
+  const key = w => w.join("-"), byWindow = {};
+  for (const w of [win, ...WINDOWS.filter(x => key(x) !== key(win))]) byWindow[key(w)] = computeRows(b, data, dates, w);
+  return {beach: b, rows: byWindow[key(win)], byWindow, rt: data.rt, sources: {nws: !!data.nwsRaw, om: !!data.om, hrrr: !!(data.hrrr && Object.keys(data.hrrr).length), nbm: !!(data.nbm && Object.keys(data.nbm).length), redtide: data.rt.status !== "unavailable"}};
+}
+
+/* ----------------------------------------------------------------------- UI */
+if (typeof document !== "undefined") {
+  const esc = s => String(s).replace(/[&<>\"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[c]));
+  const f = (v, u = "") => v == null ? "—" : v + u;
+  const cls = l => l === "GO" ? "go" : l === "NO-GO" ? "nogo" : "unknown";
+  const dayLabel = date => new Date(date + "T12:00:00").toLocaleDateString("en-US", {weekday: "short", month: "numeric", day: "numeric"});
+  function hourlyGrid(r) {
+    const src = [["Used", r.u.feelsHourly], ["NWS", r.n?.feelsH], ["OM", r.o?.feelsH]];
+    const hrs = r.hours;
+    const cell = v => v == null ? "<td>—</td>" : `<td class="${v < GO_AVG_FEELS_MIN ? "bad" : ""}">${v}</td>`;
+    const avgOf = o => { const v = Object.values(o || {}); return v.length ? Math.round(avg(v)) : null; };
+    return `<table class="hgrid"><tr><th></th>${hrs.map(h => `<th>${hourLabel(h)}</th>`).join("")}<th>avg</th></tr>` +
+      src.map(([name, o]) => `<tr><th>${name}</th>${hrs.map(h => cell(o?.[h])).join("")}${cell(avgOf(o))}</tr>`).join("") + "</table>";
+  }
+  function dayIcon(r) {
+    if (r.rain != null && r.rain >= 45) return "⛈️";
+    if (r.rain != null && r.rain >= 25) return "🌧️";
+    if (r.sun != null && r.sun >= 70) return "☀️";
+    if (r.sun != null && r.sun >= 40) return "⛅";
+    return "☁️";
+  }
+  function dayStrip(rows, winKey) {
+    if (!rows || !rows.length) return "";
+    const cards = rows.map(r => {
+      const high = r.u?.peak ?? r.u?.feelsAvg;
+      const low  = r.u?.low  ?? r.u?.feelsLow;
+      return `<div class="daycard">
+        <div class="dlabel">${esc(dayLabel(r.date))}</div>
+        <div class="icon">${dayIcon(r)}</div>
+        <div class="temps"><span>${high != null ? high + "°" : "—"}</span> / <span>${low != null ? low + "°" : "—"}</span></div>
+        <div class="calltag ${cls(r.label)}">${r.label}</div>
+        <div class="meta">💦${f(r.rain, "%")} ☀${f(r.sun, "%")}<br>≋${f(r.u?.wind)} mph</div>
+      </div>`;
+    }).join("");
+    return `<div class="daystrip-title">📅 ${winLabel(winKey.split("-").map(Number))} window — overview</div>
+      <div class="daystrip">${cards}</div>`;
+  }
+  function dayChart(rows, winKey, beachName = "") {
+    if (!rows || rows.length < 2) return "";
+    const n = rows.length;
+    const W = 1280;
+    const padL = 56, padR = 16, padT = 16;
+    const panelH = 185, titleGap = 22, sectionGap = 24;
+    const chartW = W - padL - padR;
+    const xs = rows.map((_, i) => padL + (n === 1 ? chartW / 2 : i * chartW / (n - 1)));
+    const labels = rows.map(r => dayLabel(r.date).split(" "));
+
+    const highs = rows.map(r => r.u?.peak ?? r.u?.feelsAvg);
+    const lows  = rows.map(r => r.u?.low  ?? r.u?.feelsLow);
+    const feels = rows.map(r => r.u?.feelsAvg);
+    const rains = rows.map(r => r.rain);
+    const clouds = rows.map(r => r.sun == null ? null : Math.max(0, 100 - r.sun));
+    const winds = rows.map(r => r.u?.wind);
+
+    function scaleY(y0, h, lo, hi) {
+      const span = Math.max(1e-6, hi - lo);
+      return v => v == null ? null : y0 + h - ((v - lo) / span) * h;
+    }
+    function poly(vals, yfn, color, {dash = "", marker = "circle", r = 4.2, sw = 2.4} = {}) {
+      const pts = [];
+      vals.forEach((v, i) => { const y = yfn(v); if (y != null) pts.push(`${xs[i].toFixed(1)},${y.toFixed(1)}`); });
+      if (pts.length < 2) return "";
+      const markers = vals.map((v, i) => {
+        const y = yfn(v);
+        if (y == null) return "";
+        const x = xs[i].toFixed(1), yp = y.toFixed(1);
+        if (marker === "square") {
+          const s = r * 1.85;
+          return `<rect x="${(xs[i] - s / 2).toFixed(1)}" y="${(y - s / 2).toFixed(1)}" width="${s.toFixed(1)}" height="${s.toFixed(1)}" fill="${color}"/>`;
+        }
+        return `<circle cx="${x}" cy="${yp}" r="${r}" fill="${color}"/>`;
+      }).join("");
+      return `<polyline fill="none" stroke="${color}" stroke-width="${sw}" ${dash ? `stroke-dasharray="${dash}"` : ""} points="${pts.join(" ")}"/>${markers}`;
+    }
+    function area(vals, yfn, color, opacity = 0.24) {
+      const pts = [];
+      vals.forEach((v, i) => { const y = yfn(v); if (y != null) pts.push([xs[i], y]); });
+      if (pts.length < 2) return "";
+      const base = yfn(0);
+      let d = `M${pts[0][0].toFixed(1)},${base.toFixed(1)}`;
+      pts.forEach(p => { d += ` L${p[0].toFixed(1)},${p[1].toFixed(1)}`; });
+      d += ` L${pts[pts.length - 1][0].toFixed(1)},${base.toFixed(1)} Z`;
+      return `<path d="${d}" fill="${color}" fill-opacity="${opacity}"/>`;
+    }
+    function hline(yfn, val, color, dash = "6 4", sw = 2) {
+      const y = yfn(val);
+      if (y == null) return "";
+      return `<line x1="${padL}" x2="${W - padR}" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}" stroke="${color}" stroke-width="${sw}" stroke-dasharray="${dash}"/>`;
+    }
+    function panelFrame(y0, h, title, yTitle, tickVals, yfn, unit = "") {
+      let out = `<text x="${padL}" y="${y0 - 7}" font-size="14" font-weight="500" fill="#111827">${esc(title)}</text>`;
+      out += `<text x="15" y="${(y0 + h / 2).toFixed(1)}" transform="rotate(-90 15 ${(y0 + h / 2).toFixed(1)})" text-anchor="middle" font-size="13" font-weight="500" fill="#111827">${esc(yTitle)}</text>`;
+      out += `<rect x="${padL}" y="${y0}" width="${chartW}" height="${h}" fill="#ffffff" stroke="#9ca3af" stroke-width="1.2"/>`;
+      xs.forEach(x => {
+        out += `<line x1="${x.toFixed(1)}" x2="${x.toFixed(1)}" y1="${y0}" y2="${y0 + h}" stroke="#e5e7eb" stroke-width="1"/>`;
+      });
+      tickVals.forEach(v => {
+        const y = yfn(v);
+        if (y == null) return;
+        out += `<line x1="${padL}" x2="${W - padR}" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}" stroke="#e5e7eb" stroke-width="1"/>`;
+        out += `<line x1="${padL - 5}" x2="${padL}" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}" stroke="#1f2937" stroke-width="1.2"/>`;
+        out += `<text x="${padL - 9}" y="${(y + 4).toFixed(1)}" text-anchor="end" font-size="12" fill="#1f2937">${v}${unit}</text>`;
+      });
+      return out;
+    }
+    function legendBox(items) {
+      const itemW = 196, padX = 10, rowH = 22;
+      const boxW = itemW + padX * 2, boxH = items.length * rowH + 10;
+      const x0 = W - padR - boxW - 10, y0 = padT + titleGap + 8;
+      let out = `<rect x="${x0}" y="${y0}" width="${boxW}" height="${boxH}" rx="4" fill="#ffffff" fill-opacity="0.92" stroke="#d1d5db" stroke-width="1"/>`;
+      items.forEach((it, idx) => {
+        const ly = y0 + 16 + idx * rowH;
+        const lx1 = x0 + padX, lx2 = lx1 + 24, mx = (lx1 + lx2) / 2;
+        if (it.swatchFill) {
+          out += `<rect x="${lx1}" y="${ly - 5}" width="24" height="10" fill="${it.swatchFill}" stroke="${it.color}" stroke-width="1.3"/>`;
+        } else {
+          out += `<line x1="${lx1}" x2="${lx2}" y1="${ly}" y2="${ly}" stroke="${it.color}" stroke-width="${it.sw || 2.2}" ${it.dash ? `stroke-dasharray="${it.dash}"` : ""}/>`;
+          if (it.marker === "circle") out += `<circle cx="${mx}" cy="${ly}" r="4" fill="${it.color}"/>`;
+          if (it.marker === "square") out += `<rect x="${mx - 4}" y="${ly - 4}" width="8" height="8" fill="${it.color}"/>`;
+        }
+        out += `<text x="${lx2 + 8}" y="${ly + 4}" font-size="11.5" font-weight="500" fill="#111827">${esc(it.label)}</text>`;
+      });
+      return out;
+    }
+
+    const winStr = winLabel(winKey.split("-").map(Number));
+    const heading = beachName ? `${beachName} — ${winStr} window overview` : `${winStr} window overview`;
+    let svg = `<text x="${W / 2}" y="${padT + 4}" text-anchor="middle" font-size="21" font-weight="700" fill="#0f172a">${esc(heading)}</text>`;
+
+    // Panel 1: Temperature / Feels-like
+    const y1 = padT + titleGap + 8;
+    const tVals = [...highs, ...lows, ...feels, GO_AVG_FEELS_MIN].filter(v => v != null);
+    const tLo = Math.min(60, Math.floor((Math.min(...tVals) - 2) / 5) * 5);
+    const tHi = Math.max(90, Math.ceil((Math.max(...tVals) + 2) / 5) * 5);
+    const tTicks = [];
+    for (let v = tLo; v <= tHi; v += 5) tTicks.push(v);
+    const yT = scaleY(y1, panelH, tLo, tHi);
+    svg += panelFrame(y1, panelH, "Temperature / Feels-like", "°F", tTicks, yT);
+    svg += poly(highs, yT, "#d62728", {marker: "circle"});
+    svg += poly(lows, yT, "#0072ce", {marker: "circle"});
+    svg += poly(feels, yT, "#7e22ce", {marker: "square"});
+    svg += hline(yT, GO_AVG_FEELS_MIN, "#ea580c", "7 4", 2.2);
+    const badgeY = yT(tLo + (tHi - tLo) * 0.08);
+    rows.forEach((r, i) => {
+      const badge = r.label === "GO" ? {ch: "G", col: "#15803d"} : r.label === "NO-GO" ? {ch: "N", col: "#dc2626"} : {ch: "P", col: "#9ca3af"};
+      svg += `<text x="${xs[i].toFixed(1)}" y="${badgeY.toFixed(1)}" text-anchor="middle" font-size="11.5" font-weight="700" fill="${badge.col}">${badge.ch}</text>`;
+    });
+    svg += legendBox([
+      {label: `High (°F)`, color: "#d62728", marker: "circle"},
+      {label: `Low (°F)`, color: "#0072ce", marker: "circle"},
+      {label: "Feels avg", color: "#7e22ce", marker: "square"},
+      {label: `Feels NO-GO (${GO_AVG_FEELS_MIN}°)`, color: "#ea580c", dash: "7 4"}
+    ]);
+
+    // Panel 2: Chance of Precipitation & Cloud Cover
+    const y2 = y1 + panelH + sectionGap + titleGap;
+    const yR = scaleY(y2, panelH, 0, 105);
+    svg += panelFrame(y2, panelH, "Chance of Precipitation & Cloud Cover", "%", [0, 20, 40, 60, 80, 100], yR);
+    svg += area(rains, yR, "#3898ec", 0.28);
+    svg += poly(rains, yR, "#0072ce", {marker: "circle", r: 3.6, sw: 2});
+    svg += poly(clouds, yR, "#6b7280", {marker: "square", r: 3.8, sw: 2});
+    svg += hline(yR, GO_RAIN_NOGO, "#e05a47", "5 3", 1.5);
+    svg += `<rect x="${W - padR - 216}" y="${y2 + 10}" width="206" height="70" rx="4" fill="#ffffff" fill-opacity="0.92" stroke="#d1d5db" stroke-width="1"/>`;
+    [
+      {y: y2 + 24, swatchFill: "rgba(56,152,236,0.28)", color: "#0072ce", text: "Rain %"},
+      {y: y2 + 46, color: "#6b7280", marker: "square", text: "Cloud %"},
+      {y: y2 + 68, color: "#e05a47", dash: "5 3", text: `Rain NO-GO (${GO_RAIN_NOGO}%)`}
+    ].forEach(it => {
+      const lx1 = W - padR - 206, lx2 = lx1 + 24, mx = (lx1 + lx2) / 2;
+      if (it.swatchFill) svg += `<rect x="${lx1}" y="${it.y - 5}" width="24" height="10" fill="${it.swatchFill}" stroke="${it.color}" stroke-width="1.3"/>`;
+      else {
+        svg += `<line x1="${lx1}" x2="${lx2}" y1="${it.y}" y2="${it.y}" stroke="${it.color}" stroke-width="1.8" ${it.dash ? `stroke-dasharray="${it.dash}"` : ""}/>`;
+        if (it.marker === "square") svg += `<rect x="${mx - 4}" y="${it.y - 4}" width="8" height="8" fill="${it.color}"/>`;
+      }
+      svg += `<text x="${lx2 + 8}" y="${it.y + 4}" font-size="11.5" font-weight="500" fill="#111827">${esc(it.text)}</text>`;
+    });
+
+    // Panel 3: Wind Speed (window max)
+    const y3 = y2 + panelH + sectionGap + titleGap;
+    const wMax = Math.max(18, Math.ceil((Math.max(GO_WIND_NOGO + 2, ...winds.filter(v => v != null)) + 1) / 5) * 5);
+    const wTicks = [];
+    for (let v = 0; v <= wMax; v += 5) wTicks.push(v);
+    const yW = scaleY(y3, panelH, 0, wMax);
+    svg += panelFrame(y3, panelH, "Wind Speed (window max)", "mph", wTicks, yW);
+    svg += area(winds, yW, "#87ceeb", 0.35);
+    svg += poly(winds, yW, "#0088d1", {marker: "circle", r: 4, sw: 2.2});
+    svg += hline(yW, GO_WIND_NOGO, "#e05a47", "5 3", 1.5);
+    svg += `<rect x="${W - padR - 216}" y="${y3 + 10}" width="206" height="48" rx="4" fill="#ffffff" fill-opacity="0.92" stroke="#d1d5db" stroke-width="1"/>`;
+    svg += `<line x1="${W - padR - 206}" x2="${W - padR - 182}" y1="${y3 + 24}" y2="${y3 + 24}" stroke="#0088d1" stroke-width="2.2"/>`;
+    svg += `<circle cx="${W - padR - 194}" cy="${y3 + 24}" r="4" fill="#0088d1"/>`;
+    svg += `<text x="${W - padR - 174}" y="${y3 + 28}" font-size="11.5" font-weight="500" fill="#111827">Wind (mph)</text>`;
+    svg += `<line x1="${W - padR - 206}" x2="${W - padR - 182}" y1="${y3 + 46}" y2="${y3 + 46}" stroke="#e05a47" stroke-width="1.6" stroke-dasharray="5 3"/>`;
+    svg += `<text x="${W - padR - 174}" y="${y3 + 50}" font-size="11.5" font-weight="500" fill="#111827">Wind NO-GO (${GO_WIND_NOGO} mph)</text>`;
+
+    // X-axis tick marks & two-line day labels
+    const xTickY = y3 + panelH;
+    const xLabelY = xTickY + 19;
+    labels.forEach(([wkday, md], i) => {
+      const x = xs[i].toFixed(1);
+      svg += `<line x1="${x}" x2="${x}" y1="${xTickY}" y2="${xTickY + 5}" stroke="#1f2937" stroke-width="1.2"/>`;
+      svg += `<text x="${x}" y="${xLabelY}" text-anchor="middle" font-size="12" font-weight="500" fill="#1f2937">${esc(wkday || "")}</text>`;
+      svg += `<text x="${x}" y="${xLabelY + 15}" text-anchor="middle" font-size="12" font-weight="500" fill="#1f2937">${esc(md || "")}</text>`;
+    });
+
+    const totalH = xLabelY + 24;
+    return `<div class="chart-wrap">
+      <svg viewBox="0 0 ${W} ${totalH}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${esc(heading)}">
+        ${svg}
+      </svg>
+    </div>`;
+  }
+  function overview(res) {
+    const keys = Object.keys(res.byWindow);
+    if (keys.length < 2) return "";
+    const head = keys.map(k => `<th>${winLabel(k.split("-").map(Number))}</th>`).join("");
+    const body = res.byWindow[keys[0]].map((r0, i) =>
+      `<tr><td>${esc(dayLabel(r0.date))}</td>` + keys.map(k => {
+        const r = res.byWindow[k][i];
+        return `<td class="call ${cls(r.label)}" title="${esc(r.why)}">${r.label}</td>`;
+      }).join("") + "</tr>").join("");
+    return `<table class="ovt"><thead><tr><th>Day</th>${head}</tr></thead><tbody>${body}</tbody></table>`;
+  }
+  function render(res, winKey) {
+    const b = res.beach, rt = res.rt, src = res.sources;
+    const rtTxt = rt.status === "detected" ? `${rt.severity} (${Math.round(rt.count).toLocaleString()} cells/L)` : rt.status;
+    const mapping = BACTERIA_SITES[b.name];
+    let wqTxt = "Water quality: unavailable";
+    if (mapping) {
+      const href = bacteriaUrl(mapping);
+      const label = bacteriaLabel(mapping);
+      const nearest = mapping.match === "nearest" ? ` <span class="small">(nearest)</span>` : "";
+      wqTxt = `Water quality: <a href="${href}" target="_blank" rel="noopener">${esc(label)}</a>${nearest}`;
+    }
+    const sourceWarn = [!src.nws && "NWS unavailable", !src.om && "Open-Meteo unavailable", !src.redtide && "Red tide unavailable"].filter(Boolean);
+    const warn = (sourceWarn.length ? `<p class="err">Source status: ${sourceWarn.join("; ")}.</p>` : "");
+    const rows = (res.byWindow[winKey] || res.rows).map(r => {
+      const win = `${hourLabel(r.hours[0])}–${hourLabel(r.winEnd)}`;
+      const coldCls = r.u.feelsLow != null && r.u.feelsLow < GO_FEELS_LOW_MIN ? "bad" : "";
+      const avgCls = r.u.feelsAvg != null && r.u.feelsAvg < GO_AVG_FEELS_MIN ? "bad" : "";
+      const sunCls = r.sun != null && r.sun < GO_SUN_MIN ? "bad" : "";
+      const rainCls = r.rain != null && r.rain >= GO_RAIN_NOGO ? "bad" : "";
+      const windCls = r.u.wind != null && r.u.wind >= GO_WIND_NOGO ? "bad" : "";
+      const rainSpread = r.u.rainSpread ? ` · spread ${r.u.rainSpread.min}%–${r.u.rainSpread.max}% (${r.u.rainSpread.count} sources)` : "";
+      const rainExtra = [r.hrrr != null ? `HRRR ${r.hrrr}%` : null,
+        r.nbm != null ? `NBM ${r.nbm}%` : null,
+        r.hourlyRain != null ? `Hrly ${r.hourlyRain}%` : null].filter(Boolean).map(s => " · " + s).join("");
+      const rainMore = [r.thunder ? "⚡ thunder possible" : null, r.precipIn != null ? `≈${r.precipIn.toFixed(2)} in (OM)` : null].filter(Boolean).join(" · ");
+      const closeNote = r.close?.length ? `<span class="small">close call: ${esc(r.close.join(", "))}</span>` : "";
+      const cloudTrend = r.cloudTrend ? `<span class="small">sun ${r.cloudTrend.a}%→${r.cloudTrend.b}% (${hourLabel(r.cloudTrend.h0)}→${hourLabel(r.cloudTrend.h1)})</span>` : "";
+      const windDir = r.windDir == null ? "" : `<span class="small">from ${compass(r.windDir)} · ${r.windTag}</span>`;
+      return `<tr>
+        <td>${esc(dayLabel(r.date))}<span class="small">${win}</span></td>
+        <td class="call ${cls(r.label)}">${r.label}</td>
+        <td class="${avgCls}">${f(r.u.feelsAvg, "°")}<details data-k="${esc(b.name)}|${r.date}|${winKey}"><summary>hourly</summary>${hourlyGrid(r)}</details></td>
+        <td class="${coldCls}">${f(r.u.feelsLow, "°")}<span class="small">${r.coldH == null ? "" : "at " + hourLabel(r.coldH)}</span></td>
+        <td class="${rainCls}">${f(r.rain, "%")}<span class="small">NWS ${f(r.n?.rain, "%")} · OM ${f(r.o?.rain, "%")}${rainExtra}${rainSpread}</span>${rainMore ? `<span class="small">${rainMore}</span>` : ""}</td>
+        <td class="${sunCls}">${f(r.sun, "%")}<span class="small">NWS ${r.n?.sky == null ? "—" : 100 - r.n.sky + "%"} · OM ${f(r.o?.sun, "%")}</span>${cloudTrend}</td>
+        <td class="${windCls}">${f(r.u.wind, " mph")}<span class="small">NWS ${f(r.n?.wind)} · OM ${f(r.o?.wind)}</span>${windDir}</td>
+        <td class="why">${esc(r.why)}${closeNote}</td></tr>`;
+    }).join("");
+    const stripRows = res.byWindow[winKey] || res.rows || [];
+    return `<h2>${esc(b.name)}</h2>
+      <p class="meta">Red tide (FWC, 15 mi, 8 days): ${esc(rtTxt)} · ${wqTxt} · <a href="${b.link}" target="_blank" rel="noopener">VisitBeaches report</a></p>
+      ${warn}${dayStrip(stripRows, winKey)}${dayChart(stripRows, winKey, b.name)}${overview(res)}<div class="wrap"><table><thead><tr><th>Day</th><th>Call</th><th>Avg feels</th><th>Coldest hour</th><th>Rain</th><th>Sun</th><th>Wind (max)</th><th>Why</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  }
+
+  const sel = document.getElementById("beachSel"), winSel = document.getElementById("winSel"),
+        out = document.getElementById("out"), status = document.getElementById("status");
+  let currentWin = [WIN_START, WIN_END], results = [], ripLevel = null, running = false, pending = false;
+  const CACHE = "beachForecast:v11:";
+  const saveCache = choice => { try { localStorage.setItem(CACHE + choice, JSON.stringify({ts: Date.now(), rip: ripLevel, results})); } catch (_) {} };
+  const loadCache = choice => {
+    try { const c = JSON.parse(localStorage.getItem(CACHE + choice)); if (c && Date.now() - c.ts < 6 * 3600000) return c; } catch (_) {}
+    return null;
+  };
+  const clock = ts => new Date(ts).toLocaleTimeString([], {hour: "numeric", minute: "2-digit"});
+  function ripHtml() {
+    const lvl = ripLevel ?? "unavailable";
+    return lvl === "High"
+      ? `<p class="rip">⚠ Rip current today: High</p>`
+      : `<p class="meta">Rip current today: ${esc(lvl)}</p>`;
+  }
+  function renderAll() {
+    const openKeys = new Set([...document.querySelectorAll("details[open]")].map(d => d.dataset.k));
+    const key = currentWin.join("-");
+    out.innerHTML = ripHtml() + results.map(r => render(r, key)).join("");
+    out.querySelectorAll("details").forEach(d => { if (openKeys.has(d.dataset.k)) d.open = true; });
+  }
+  function refreshLabels() {
+    const label = winLabel(currentWin);
+    document.getElementById("title").textContent = "Beach Go/No-Go · " + label;
+    document.title = "Beach Go/No-Go · " + label;
+    winSel.innerHTML = WINDOWS.map(w => `<option value="${w.join("-")}">${winLabel(w)}</option>`).join("");
+    winSel.value = currentWin.join("-");
+  }
+  function buildBeachList() {
+    sel.innerHTML = BEACHES.map(b => `<option value="${esc(b.name)}">${esc(b.name)}${b.name === PRIMARY ? " (primary)" : ""}</option>`).join("") +
+                    `<option value="__all">All beaches</option>`;
+    sel.value = BEACHES.some(b => b.name === PRIMARY) ? PRIMARY : BEACHES[0].name;
+  }
+  async function run() {
+    if (running) { pending = true; return; }
+    running = true;
+    try {
+      const dates = nextDates(7), choice = sel.value;
+      const list = choice === "__all" ? BEACHES : [BEACHES.find(b => b.name === choice)];
+      const cached = loadCache(choice);
+      if (cached) { results = cached.results; ripLevel = cached.rip; renderAll(); status.textContent = `Showing saved data from ${clock(cached.ts)}, refreshing…`; }
+      else { results = []; out.innerHTML = ""; status.textContent = "Loading…"; }
+      try { ripLevel = await fetchRip(); } catch (_) {}
+      const fresh = [];
+      for (let i = 0; i < list.length; i += BATCH_SIZE) {
+        const batch = list.slice(i, i + BATCH_SIZE);
+        status.textContent = `Loading ${batch.map(b => b.name).join(", ")} (${Math.min(i + BATCH_SIZE, list.length)}/${list.length})…`;
+        fresh.push(...await Promise.all(batch.map(b => evaluateBeach(b, dates, currentWin))));
+        if (!cached) { results = fresh.slice(); renderAll(); }
+      }
+      results = fresh; renderAll(); saveCache(choice);
+      status.textContent = "Updated " + clock(Date.now());
+    } catch (e) {
+      status.innerHTML = `<span class="err">Failed: ${esc(e.message)}</span>`;
+    } finally {
+      running = false;
+      if (pending) { pending = false; run(); }
+    }
+  }
+  buildBeachList();
+  refreshLabels();
+  sel.addEventListener("change", run);
+  winSel.addEventListener("change", () => {
+    currentWin = winSel.value.split("-").map(Number); WIN_START = currentWin[0]; WIN_END = currentWin[1];
+    refreshLabels();
+    if (results.length && results.every(r => r.byWindow[currentWin.join("-")])) renderAll(); else run();
+  });
+  document.getElementById("refresh").addEventListener("click", run);
+  run();
+  setInterval(() => { if (!document.hidden) run(); }, 30 * 60 * 1000);
+}
+</script>
+</body>
+</html>
