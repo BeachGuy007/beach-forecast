@@ -54,8 +54,8 @@
   .ovt td,.ovt th{padding:3px 10px}
   a{color:var(--accent)}
   /* Multi-day visual strip (screenshot-style) */
-  .daystrip{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 14px;overflow-x:auto}
-  .daycard{flex:1 1 78px;min-width:72px;max-width:110px;border:1px solid #ccc;border-radius:8px;padding:8px 4px;text-align:center;background:#fff;font-size:12px;line-height:1.25}
+  .daystrip{display:flex;flex-wrap:nowrap;gap:6px;margin:8px 0 10px;width:100%;box-sizing:border-box}
+  .daycard{flex:1 1 0;min-width:0;border:1px solid #ccc;border-radius:8px;padding:8px 4px;text-align:center;background:#fff;font-size:12px;line-height:1.25}
   .daycard .dlabel{font-weight:700;margin-bottom:2px}
   .daycard .icon{font-size:20px;line-height:1.2;margin:2px 0}
   .daycard .temps span:first-child{color:#d32f2f;font-weight:700}
@@ -63,7 +63,7 @@
   .daycard .calltag{font-weight:700;font-size:11px;margin:3px 0}
   .daycard .meta{font-size:10px;color:var(--muted)}
   .daystrip-title{font-size:14px;font-weight:700;margin:8px 0 4px}
-  .chart-wrap{margin:6px 0 12px;background:#fff;border:1px solid #ccc;border-radius:8px;padding:6px 4px 2px;max-width:520px}
+  .chart-wrap{margin:6px 0 12px;background:#fff;border:1px solid #ccc;border-radius:8px;padding:6px 4px 2px;width:100%;box-sizing:border-box}
   .chart-wrap svg{display:block;width:100%;height:auto}
   .chart-legend{font-size:10px;color:var(--muted);margin:0 0 4px;display:flex;flex-wrap:wrap;gap:8px}
   .chart-legend span{white-space:nowrap}
@@ -753,7 +753,7 @@ if (typeof document !== "undefined") {
     svg += poly(highs, yT, "#d32f2f");
     svg += poly(lows, yT, "#1565c0");
     svg += poly(feels, yT, "#7b1fa2", true);
-    svg += hline(yT, GO_AVG_FEELS_MIN, "#d32f2f", `feels ${GO_AVG_FEELS_MIN}°`);
+    svg += hline(yT, GO_AVG_FEELS_MIN, "#e65100", `feels ${GO_AVG_FEELS_MIN}°`);
 
     // Panel 2: Rain + Cloud
     const y2 = y1 + panelH + gap + 10;
