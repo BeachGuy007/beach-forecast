@@ -63,9 +63,9 @@
   .daycard .calltag{font-weight:700;font-size:11px;margin:3px 0}
   .daycard .meta{font-size:10px;color:var(--muted)}
   .daystrip-title{font-size:14px;font-weight:700;margin:8px 0 4px}
-  .chart-wrap{margin:8px 0 16px;background:#fff;border:1px solid #ccc;border-radius:8px;padding:8px 6px 4px;overflow-x:auto}
-  .chart-wrap svg{display:block;width:100%;min-width:520px;height:auto}
-  .chart-legend{font-size:11px;color:var(--muted);margin:2px 0 6px;display:flex;flex-wrap:wrap;gap:10px}
+  .chart-wrap{margin:6px 0 12px;background:#fff;border:1px solid #ccc;border-radius:8px;padding:6px 4px 2px;max-width:520px}
+  .chart-wrap svg{display:block;width:100%;height:auto}
+  .chart-legend{font-size:10px;color:var(--muted);margin:0 0 4px;display:flex;flex-wrap:wrap;gap:8px}
   .chart-legend span{white-space:nowrap}
 </style>
 </head>
@@ -690,10 +690,11 @@ if (typeof document !== "undefined") {
   function dayChart(rows, winKey) {
     if (!rows || rows.length < 2) return "";
     const n = rows.length;
-    const W = 700, padL = 42, padR = 16, padT = 18, panelH = 92, gap = 18;
+    // Compact size — closer to the day-card strip
+    const W = 480, padL = 30, padR = 10, padT = 10, panelH = 52, gap = 10;
     const chartW = W - padL - padR;
     const xs = rows.map((_, i) => padL + (n === 1 ? chartW / 2 : i * chartW / (n - 1)));
-    const labels = rows.map(r => dayLabel(r.date));
+    const labels = rows.map(r => dayLabel(r.date).replace(" ", "\n"));
     const highs = rows.map(r => r.u?.peak ?? r.u?.feelsAvg);
     const lows  = rows.map(r => r.u?.low  ?? r.u?.feelsLow);
     const feels = rows.map(r => r.u?.feelsAvg);
@@ -701,91 +702,90 @@ if (typeof document !== "undefined") {
     const clouds = rows.map(r => r.sun == null ? null : Math.max(0, 100 - r.sun));
     const winds = rows.map(r => r.u?.wind);
 
-    function scaleY(vals, y0, h, lo, hi) {
-      const vmin = lo != null ? lo : Math.min(...vals.filter(v => v != null));
-      const vmax = hi != null ? hi : Math.max(...vals.filter(v => v != null));
-      const span = Math.max(1e-6, vmax - vmin);
-      return v => v == null ? null : y0 + h - ((v - vmin) / span) * h;
+    function scaleY(y0, h, lo, hi) {
+      const span = Math.max(1e-6, hi - lo);
+      return v => v == null ? null : y0 + h - ((v - lo) / span) * h;
     }
     function poly(vals, yfn, color, dash) {
       const pts = [];
       vals.forEach((v, i) => { const y = yfn(v); if (y != null) pts.push(`${xs[i].toFixed(1)},${y.toFixed(1)}`); });
       if (pts.length < 2) return "";
-      return `<polyline fill="none" stroke="${color}" stroke-width="2" ${dash ? 'stroke-dasharray="5 3"' : ""} points="${pts.join(" ")}"/>` +
-        vals.map((v, i) => { const y = yfn(v); return y == null ? "" : `<circle cx="${xs[i].toFixed(1)}" cy="${y.toFixed(1)}" r="3.2" fill="${color}"/>`; }).join("");
+      return `<polyline fill="none" stroke="${color}" stroke-width="1.6" ${dash ? 'stroke-dasharray="4 2"' : ""} points="${pts.join(" ")}"/>` +
+        vals.map((v, i) => { const y = yfn(v); return y == null ? "" : `<circle cx="${xs[i].toFixed(1)}" cy="${y.toFixed(1)}" r="2.4" fill="${color}"/>`; }).join("");
     }
     function area(vals, yfn, color) {
       const pts = [];
       vals.forEach((v, i) => { const y = yfn(v); if (y != null) pts.push([xs[i], y]); });
       if (pts.length < 2) return "";
-      const base = yfn(0) ?? (panelH);
-      let d = `M${pts[0][0].toFixed(1)},${base}`;
+      const base = yfn(0);
+      let d = `M${pts[0][0].toFixed(1)},${base.toFixed(1)}`;
       pts.forEach(p => { d += ` L${p[0].toFixed(1)},${p[1].toFixed(1)}`; });
-      d += ` L${pts[pts.length - 1][0].toFixed(1)},${base} Z`;
-      return `<path d="${d}" fill="${color}" fill-opacity="0.22"/>`;
+      d += ` L${pts[pts.length - 1][0].toFixed(1)},${base.toFixed(1)} Z`;
+      return `<path d="${d}" fill="${color}" fill-opacity="0.2"/>`;
     }
     function hline(yfn, val, color, label) {
       const y = yfn(val);
       if (y == null) return "";
-      return `<line x1="${padL}" x2="${W - padR}" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}" stroke="${color}" stroke-width="1" stroke-dasharray="4 3" opacity="0.75"/>
-        <text x="${W - padR - 2}" y="${(y - 3).toFixed(1)}" text-anchor="end" font-size="9" fill="${color}">${label}</text>`;
+      return `<line x1="${padL}" x2="${W - padR}" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}" stroke="${color}" stroke-width="1" stroke-dasharray="3 2" opacity="0.8"/>
+        <text x="${W - padR - 1}" y="${(y - 2).toFixed(1)}" text-anchor="end" font-size="8" fill="${color}">${label}</text>`;
     }
     function yTicks(yfn, vals, unit) {
       return vals.map(v => {
         const y = yfn(v);
-        return `<text x="${padL - 6}" y="${(y + 3).toFixed(1)}" text-anchor="end" font-size="9" fill="#666">${v}${unit}</text>
+        return `<text x="${padL - 4}" y="${(y + 2.5).toFixed(1)}" text-anchor="end" font-size="8" fill="#777">${v}${unit}</text>
           <line x1="${padL}" x2="${W - padR}" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}" stroke="#eee" stroke-width="1"/>`;
       }).join("");
     }
     function xLabels(yBase) {
-      return labels.map((lab, i) => `<text x="${xs[i].toFixed(1)}" y="${yBase}" text-anchor="middle" font-size="10" fill="#444">${lab}</text>`).join("");
+      return labels.map((lab, i) => `<text x="${xs[i].toFixed(1)}" y="${yBase}" text-anchor="middle" font-size="8" fill="#555">${lab}</text>`).join("");
     }
     function panelTitle(y, title) {
-      return `<text x="${padL}" y="${y}" font-size="11" font-weight="700" fill="#222">${title}</text>`;
+      return `<text x="${padL}" y="${y}" font-size="9" font-weight="700" fill="#333">${title}</text>`;
     }
 
-    // Panel 1: Temperature
-    const y1 = padT + 14;
-    const tVals = [...highs, ...lows, ...feels].filter(v => v != null);
-    const tLo = Math.min(60, ...tVals) - 2, tHi = Math.max(90, ...tVals) + 2;
-    const yT = scaleY([tLo, tHi], y1, panelH, tLo, tHi);
-    let svg = panelTitle(y1 - 4, "Temperature / Feels-like (°F)");
-    svg += yTicks(yT, [Math.round(tLo), Math.round((tLo + tHi) / 2), Math.round(tHi)], "°");
+    // Panel 1: Temperature + Feels NO-GO
+    const y1 = padT + 10;
+    const tVals = [...highs, ...lows, ...feels, GO_AVG_FEELS_MIN].filter(v => v != null);
+    const tLo = Math.min(60, ...tVals) - 1, tHi = Math.max(88, ...tVals) + 1;
+    const yT = scaleY(y1, panelH, tLo, tHi);
+    let svg = panelTitle(y1 - 2, "Temp / Feels (°F)");
+    svg += yTicks(yT, [Math.round(tLo), Math.round(tHi)], "°");
     svg += poly(highs, yT, "#d32f2f");
     svg += poly(lows, yT, "#1565c0");
     svg += poly(feels, yT, "#7b1fa2", true);
+    svg += hline(yT, GO_AVG_FEELS_MIN, "#d32f2f", `feels ${GO_AVG_FEELS_MIN}°`);
 
     // Panel 2: Rain + Cloud
-    const y2 = y1 + panelH + gap + 14;
-    const yR = scaleY([0, 100], y2, panelH, 0, 100);
-    svg += panelTitle(y2 - 4, "Chance of Precipitation % & Cloud Cover %");
+    const y2 = y1 + panelH + gap + 10;
+    const yR = scaleY(y2, panelH, 0, 100);
+    svg += panelTitle(y2 - 2, "Rain % / Cloud %");
     svg += yTicks(yR, [0, 50, 100], "");
     svg += area(rains, yR, "#1976d2");
     svg += poly(rains, yR, "#1976d2");
     svg += poly(clouds, yR, "#616161");
-    svg += hline(yR, GO_RAIN_NOGO, "#d32f2f", `rain NO-GO ${GO_RAIN_NOGO}%`);
+    svg += hline(yR, GO_RAIN_NOGO, "#d32f2f", `rain ${GO_RAIN_NOGO}%`);
 
     // Panel 3: Wind
-    const y3 = y2 + panelH + gap + 14;
-    const wMax = Math.max(18, ...winds.filter(v => v != null), GO_WIND_NOGO + 2);
-    const yW = scaleY([0, wMax], y3, panelH, 0, wMax);
-    svg += panelTitle(y3 - 4, "Wind Speed (mph)");
-    svg += yTicks(yW, [0, Math.round(wMax / 2), Math.round(wMax)], "");
+    const y3 = y2 + panelH + gap + 10;
+    const wMax = Math.max(16, ...winds.filter(v => v != null), GO_WIND_NOGO + 2);
+    const yW = scaleY(y3, panelH, 0, wMax);
+    svg += panelTitle(y3 - 2, "Wind (mph)");
+    svg += yTicks(yW, [0, Math.round(wMax)], "");
     svg += area(winds, yW, "#0288d1");
     svg += poly(winds, yW, "#0288d1");
-    svg += hline(yW, GO_WIND_NOGO, "#d32f2f", `wind NO-GO ${GO_WIND_NOGO} mph`);
-    svg += xLabels(y3 + panelH + 14);
+    svg += hline(yW, GO_WIND_NOGO, "#d32f2f", `wind ${GO_WIND_NOGO}`);
+    svg += xLabels(y3 + panelH + 11);
 
-    const totalH = y3 + panelH + 28;
+    const totalH = y3 + panelH + 20;
     return `<div class="chart-wrap">
       <div class="chart-legend">
         <span style="color:#d32f2f">● High</span>
         <span style="color:#1565c0">● Low</span>
-        <span style="color:#7b1fa2">● Feels avg</span>
-        <span style="color:#1976d2">● Rain %</span>
-        <span style="color:#616161">● Cloud %</span>
+        <span style="color:#7b1fa2">● Feels</span>
+        <span style="color:#1976d2">● Rain</span>
+        <span style="color:#616161">● Cloud</span>
         <span style="color:#0288d1">● Wind</span>
-        <span style="color:#d32f2f">— NO-GO line</span>
+        <span style="color:#d32f2f">— NO-GO</span>
       </div>
       <svg viewBox="0 0 ${W} ${totalH}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Multi-day temperature, precipitation and wind chart">
         ${svg}
