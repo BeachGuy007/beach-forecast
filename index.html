@@ -62,6 +62,7 @@
   .daycard .temps span:last-child{color:#0072ce}
   .daycard .calltag{font-weight:700;font-size:11px;margin:3px 0}
   .daycard .meta{font-size:10px;color:#5f6670}
+  .daycard .sunicon{color:#f5b800}
   .daystrip-title{font-size:14px;font-weight:700;margin:8px 0 4px}
   .chart-wrap{margin:8px 0 14px;background:#f8f9fa;border:1px solid #cfd4da;border-radius:8px;padding:12px 14px 10px;width:100%;box-sizing:border-box;color:#111}
   .chart-wrap svg{display:block;width:100%;height:auto}
@@ -677,7 +678,7 @@ if (typeof document !== "undefined") {
         <div class="icon">${dayIcon(r)}</div>
         <div class="temps"><span>${high != null ? high + "°" : "—"}</span> / <span>${low != null ? low + "°" : "—"}</span></div>
         <div class="calltag ${cls(r.label)}">${r.label}</div>
-        <div class="meta">💦${f(r.rain, "%")} ☀${f(r.sun, "%")}<br>≋${f(r.u?.wind)} mph</div>
+        <div class="meta">💦${f(r.rain, "%")} <span class="sunicon">☀</span>${f(r.sun, "%")}<br>≋${f(r.u?.wind)} mph</div>
       </div>`;
     }).join("");
     return `<div class="daystrip-title">📅 ${winLabel(winKey.split("-").map(Number))} window — overview</div>
