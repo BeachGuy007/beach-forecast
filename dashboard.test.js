@@ -13,7 +13,7 @@ const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
 
 const EXPORTS = `;globalThis.T = {decide, closeCalls, resolve, modelWindowRain, windTag,
   avgDir, windowHours, nextDates, computeRows, thunderInWindow, smoothedPeak, nwsWindowPop, WINDOWS,
-  fetchNWSPoints, fetchOmModelRain};`;
+  fetchNWSPoints, fetchOmModelRain, moonPhaseLabel, getMoonPhase};`;
 
 function load(extra = {}) {
   const ctx = vm.createContext({ location: { search: "" }, console, setTimeout, clearTimeout, setInterval: () => 0,
@@ -171,4 +171,28 @@ test("results are saved and shown instantly on the next visit", async () => {
   const b2 = stubBrowser(); b2.store["beachForecast:v12:Siesta Key"] = b.store["beachForecast:v12:Siesta Key"];
   load({ document: b2.document, localStorage: b2.localStorage, fetch: b2.fetch });
   assert.match(b2.els.out.innerHTML, /Siesta Key/);       // painted from the saved copy before any network answer
+});
+
+// ------------------------------------------------------------------ moon label
+test("moon label: <25% new, >75% full, otherwise crescent / half / gibbous", () => {
+  const { T } = load();
+  const L = (i, w) => plain(T.moonPhaseLabel(i, w));
+  assert.deepEqual(L(0, true),   { name: "New Moon", emoji: "🌑" });
+  assert.deepEqual(L(24, false), { name: "New Moon", emoji: "🌑" });
+  assert.deepEqual(L(25, true),  { name: "Crescent", emoji: "🌒" });
+  assert.deepEqual(L(30, false), { name: "Crescent", emoji: "🌘" });
+  assert.deepEqual(L(50, true),  { name: "Half Moon", emoji: "🌓" });
+  assert.deepEqual(L(50, false), { name: "Half Moon", emoji: "🌗" });
+  assert.deepEqual(L(70, true),  { name: "Gibbous", emoji: "🌔" });
+  assert.deepEqual(L(75, false), { name: "Gibbous", emoji: "🌖" });
+  assert.deepEqual(L(76, true),  { name: "Full Moon", emoji: "🌕" });
+  assert.deepEqual(L(100, false),{ name: "Full Moon", emoji: "🌕" });
+});
+
+test("getMoonPhase returns a consistent label for known dates", () => {
+  const { T } = load();
+  const full = plain(T.getMoonPhase(new Date("2025-12-04T23:14:00Z")));   // full moon
+  assert.equal(full.name, "Full Moon");
+  const nw = plain(T.getMoonPhase(new Date("2025-12-20T01:43:00Z")));     // new moon
+  assert.equal(nw.name, "New Moon");
 });

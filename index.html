@@ -415,26 +415,26 @@ function moonTimes(dateStr, lat, lon) {
     return {moonrise: "—", moonset: "—"};
   }
 }
+/* Moon phase label from illumination (whole %, 0-100) and waxing/waning.
+   <25% = New Moon, >75% = Full Moon; in between: Crescent, Half Moon, Gibbous. */
+const MOON_NEW_MAX = 25, MOON_FULL_MIN = 75;      // outside these = new / full
+const MOON_CRESCENT_MAX = 45, MOON_HALF_MAX = 55; // 25-45 crescent, 45-55 half, 55-75 gibbous
+function moonPhaseLabel(illumination, waxing) {
+  if (illumination < MOON_NEW_MAX) return { name: "New Moon", emoji: "🌑" };
+  if (illumination > MOON_FULL_MIN) return { name: "Full Moon", emoji: "🌕" };
+  if (illumination < MOON_CRESCENT_MAX) return { name: "Crescent", emoji: waxing ? "🌒" : "🌘" };
+  if (illumination <= MOON_HALF_MAX) return { name: "Half Moon", emoji: waxing ? "🌓" : "🌗" };
+  return { name: "Gibbous", emoji: waxing ? "🌔" : "🌖" };
+}
 function getMoonPhase(when = new Date()) {
-  // Match Python environment.get_moon_phase(): illumination % and waxing/waning label.
-  // Approximate lunar phase from mean elongation (no external deps).
-  const ms = when instanceof Date ? when.getTime() : Date.now();
+  // Approximate lunar phase from mean elongation (Meeus); no external deps.
+  const ms = new Date(when).getTime();
   const jd = ms / 86400000 + 2440587.5;
   const T = (jd - 2451545.0) / 36525;
-  // Mean elongation of the Moon (Meeus)
-  const D = (297.8501921 + 445267.1114034 * T) % 360;
-  const phaseAngle = ((D + 360) % 360) * Math.PI / 180; // 0 = new, 180 = full
-  const illumination = Math.round((1 - Math.cos(phaseAngle)) / 2 * 100);
-  // Age proxy: 0 at new, ~14.8 at full
-  const age = ((D + 360) % 360) / 360 * 29.53058867;
-  const waxing = age <= 29.53058867 / 2;
-  let name, emoji;
-  if (illumination < 15) { name = "New Moon"; emoji = "🌑"; }
-  else if (illumination < 40) { name = "Crescent"; emoji = waxing ? "🌒" : "🌘"; }
-  else if (illumination < 60) { name = "Half Moon"; emoji = waxing ? "🌓" : "🌗"; }
-  else if (illumination < 85) { name = "Gibbous"; emoji = waxing ? "🌔" : "🌖"; }
-  else { name = "Full Moon"; emoji = "🌕"; }
-  return { name, emoji, illumination };
+  const D = ((297.8501921 + 445267.1114034 * T) % 360 + 360) % 360; // 0 = new, 180 = full
+  const illumination = Math.round((1 - Math.cos(D * Math.PI / 180)) / 2 * 100);
+  const waxing = D <= 180;
+  return { ...moonPhaseLabel(illumination, waxing), illumination };
 }
 function buildAlmanac(om, dates, lat, lon) {
   const sun = {};
