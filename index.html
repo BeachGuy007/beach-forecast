@@ -1036,13 +1036,17 @@ if (typeof document !== "undefined") {
     }
 
     function buildFrames() {
-      // Align to 5-min grid, step back ~15 min for NOAA lag, then take 18 candidates
-      // so we still get ~12 good frames after 404s are filtered.
+      // GOES SE Band 13 frames land on UTC minutes ending in 1 or 6
+      // (…01, 06, 11, 16, 21, 26, 31, 36, 41, 46, 51, 56), not :00/:05.
+      // Snap to that grid, step back a couple slots for NOAA lag, take 16 candidates.
       const t = new Date();
       t.setUTCSeconds(0, 0);
-      t.setUTCMinutes(Math.floor(t.getUTCMinutes() / 5) * 5 - 15);
+      let m = t.getUTCMinutes();
+      m = m - ((m + 4) % 5);          // nearest earlier minute where m % 5 === 1
+      if (m < 0) { t.setUTCHours(t.getUTCHours() - 1); m += 60; }
+      t.setUTCMinutes(m - 10);         // ~2 slots of lag headroom
       const list = [];
-      for (let i = 17; i >= 0; i--) {
+      for (let i = 15; i >= 0; i--) {
         list.push(CDN + frameName(new Date(t.getTime() - i * 5 * 60 * 1000)));
       }
       return list;
