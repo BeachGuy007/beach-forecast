@@ -116,7 +116,7 @@ const BLEND_NWS_SKY = 0.85, BLEND_NWS_SKY_LONG = 0.95;
 const BLEND_NWS_WIND = 0.45;
 const BLEND_NWS = BLEND_NWS_TEMP;              // legacy alias
 const BATCH_SIZE = 2;                       // keep browser fetches bounded for All beaches
-let GO_AVG_FEELS_MIN = 72, GO_FEELS_LOW_MIN = 70, GO_WIND_NOGO = 15, GO_RAIN_NOGO = 45, GO_SUN_MIN = 50;
+let GO_AVG_FEELS_MIN = 74, GO_FEELS_LOW_MIN = 72, GO_WIND_NOGO = 15, GO_RAIN_NOGO = 45, GO_SUN_MIN = 50;
 const PRIMARY = "Siesta Key";
 const pointCache = new Map();               // key -> Promise of the NWS /points reply
 try {
@@ -314,8 +314,112 @@ function fetchNWSPoints(b) {
 async function fetchOM(b) {
   const u = "https://api.open-meteo.com/v1/forecast?latitude=" + b.lat + "&longitude=" + b.lon +
     "&hourly=temperature_2m,relative_humidity_2m,precipitation_probability,precipitation,cloud_cover,wind_speed_10m,wind_direction_10m" +
-    "&daily=sunrise&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=America%2FNew_York&forecast_days=8";
+    "&daily=sunrise,sunset&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=America%2FNew_York&forecast_days=8";
   return getJson(u);
+}
+async function fetchMarine(b) {
+  // Open-Meteo Marine: wave height (m) and SST (°C) for the window hours.
+  const u = "https://marine-api.open-meteo.com/v1/marine?latitude=" + b.lat + "&longitude=" + b.lon +
+    "&hourly=wave_height,sea_surface_temperature&timezone=America%2FNew_York&forecast_days=8";
+  const d = await getJson(u, 1), out = {};
+  const t = d?.hourly?.time, w = d?.hourly?.wave_height, s = d?.hourly?.sea_surface_temperature;
+  if (!t) return out;
+  t.forEach((ts, i) => {
+    const [date, hh] = ts.split("T"), hour = +hh.slice(0, 2);
+    const slot = (out[date] ??= {});
+    if (w?.[i] != null) (slot.waves ??= []).push(w[i]);
+    if (s?.[i] != null) (slot.sst ??= []).push(s[i]);
+    (slot.byHour ??= {})[hour] = {wave: w?.[i], sst: s?.[i]};
+  });
+  return out;
+}
+function marineWindow(marineDay, hours) {
+  if (!marineDay?.byHour) return {waveFt: null, waterF: null};
+  const ws = [], ss = [];
+  for (const h of hours) {
+    const slot = marineDay.byHour[h];
+    if (!slot) continue;
+    if (slot.wave != null) ws.push(slot.wave);
+    if (slot.sst != null) ss.push(slot.sst);
+  }
+  return {
+    waveFt: ws.length ? Math.round(Math.max(...ws) * 3.28084) : null,
+    waterF: ss.length ? Math.round(ss.reduce((a, b) => a + b, 0) / ss.length * 9 / 5 + 32) : null,
+  };
+}
+/* Compact local almanac: sunrise/sunset from Open-Meteo daily; moonrise/moonset via Meeus-style approx. */
+function parseOmClock(iso) {
+  if (!iso || typeof iso !== "string") return null;
+  const m = /T(\d{2}):(\d{2})/.exec(iso);
+  if (!m) return null;
+  return {h: +m[1], m: +m[2], label: `${((+m[1] % 12) || 12)}:${m[2]}${+m[1] < 12 ? "am" : "pm"}`};
+}
+function fmtClock(h, m) {
+  if (h == null || m == null || isNaN(h)) return "—";
+  const hh = ((Math.floor(h) % 24) + 24) % 24;
+  const mm = Math.max(0, Math.min(59, Math.round(m)));
+  return `${(hh % 12) || 12}:${String(mm).padStart(2, "0")}${hh < 12 ? "am" : "pm"}`;
+}
+function moonTimes(dateStr, lat, lon) {
+  // Approximate moonrise / moonset for one civil day (ET), accurate to a few minutes for Gulf latitudes.
+  // Based on a simplified lunar altitude search (no external deps).
+  try {
+    const latR = lat * Math.PI / 180, lonR = lon * Math.PI / 180;
+    const day0 = new Date(dateStr + "T00:00:00-05:00"); // ET offset fixed; DST handled by sampling local hours
+    // Use UTC samples spanning the ET calendar day loosely
+    const start = Date.UTC(+dateStr.slice(0, 4), +dateStr.slice(5, 7) - 1, +dateStr.slice(8, 10), 5, 0, 0); // ~00:00 ET winter
+    function moonAlt(ms) {
+      const d = (ms / 86400000) - 10957.5; // days from J2000 approx
+      const L = (218.316 + 13.176396 * d) * Math.PI / 180;
+      const M = (134.963 + 13.064993 * d) * Math.PI / 180;
+      const F = (93.272 + 13.229350 * d) * Math.PI / 180;
+      const lonM = L + 6.289 * Math.sin(M) * Math.PI / 180;
+      const latM = 5.128 * Math.sin(F) * Math.PI / 180;
+      const dist = 385001 - 20905 * Math.cos(M);
+      const ra = Math.atan2(Math.sin(lonM) * Math.cos(23.439 * Math.PI / 180), Math.cos(lonM));
+      const dec = Math.asin(Math.sin(latM) * Math.cos(23.439 * Math.PI / 180) +
+        Math.cos(latM) * Math.sin(23.439 * Math.PI / 180) * Math.sin(lonM));
+      const t = (ms / 86400000 - 10957.5) / 36525;
+      const gmst = (280.46061837 + 360.98564736629 * (ms / 86400000 - 10957.5)) * Math.PI / 180;
+      const lst = gmst + lonR - ra;
+      const alt = Math.asin(Math.sin(latR) * Math.sin(dec) + Math.cos(latR) * Math.cos(dec) * Math.cos(lst));
+      return alt;
+    }
+    let rise = null, set = null, prev = moonAlt(start);
+    for (let i = 1; i <= 48; i++) {
+      const ms = start + i * 30 * 60000; // 30-min steps
+      const alt = moonAlt(ms);
+      if (prev < 0 && alt >= 0 && rise == null) {
+        const frac = prev / (prev - alt);
+        const t = new Date(start + (i - 1 + frac) * 30 * 60000);
+        rise = t.toLocaleTimeString("en-US", {timeZone: ET, hour: "numeric", minute: "2-digit", hour12: true})
+          .toLowerCase().replace(" ", "").replace(/^0/, "");
+      }
+      if (prev >= 0 && alt < 0 && set == null) {
+        const frac = prev / (prev - alt);
+        const t = new Date(start + (i - 1 + frac) * 30 * 60000);
+        set = t.toLocaleTimeString("en-US", {timeZone: ET, hour: "numeric", minute: "2-digit", hour12: true})
+          .toLowerCase().replace(" ", "").replace(/^0/, "");
+      }
+      prev = alt;
+    }
+    return {moonrise: rise || "—", moonset: set || "—"};
+  } catch (_) {
+    return {moonrise: "—", moonset: "—"};
+  }
+}
+function buildAlmanac(om, dates, lat, lon) {
+  const sun = {};
+  (om?.daily?.time || []).forEach((d, i) => {
+    sun[d] = {
+      sunrise: parseOmClock(om.daily.sunrise?.[i])?.label || "—",
+      sunset: parseOmClock(om.daily.sunset?.[i])?.label || "—",
+    };
+  });
+  return dates.map(d => {
+    const moon = moonTimes(d, lat, lon);
+    return {date: d, sunrise: sun[d]?.sunrise || "—", sunset: sun[d]?.sunset || "—", ...moon};
+  });
 }
 async function fetchOmModelRain(b, model, days = 2) {
   // Preserve hourly PoP so each window can aggregate independently.
@@ -621,13 +725,13 @@ function closeCalls({avgFeels, feelsLow, wind, rain, sun}) {
 /* ----------------------------------------------------------- beach pipeline */
 async function fetchBeachData(b) {
   const om = await fetchOM(b);
-  const [hrrr, nbm, rt, nwsRaw, hourly, cloudMap] = await Promise.all([
-    fetchHRRR(b), fetchNBM(b), fetchRedTide(b), fetchNWS(b), fetchNWSHourly(b), fetchCloud(b)
+  const [hrrr, nbm, rt, nwsRaw, hourly, cloudMap, marine] = await Promise.all([
+    fetchHRRR(b), fetchNBM(b), fetchRedTide(b), fetchNWS(b), fetchNWSHourly(b), fetchCloud(b), fetchMarine(b)
   ]);
-  return {om, hrrr, nbm, rt, nwsRaw, hourly, cloudMap};
+  return {om, hrrr, nbm, rt, nwsRaw, hourly, cloudMap, marine};
 }
 function computeRows(b, data, dates, win) {
-  const {om, hrrr, nbm, rt, nwsRaw, hourly, cloudMap} = data;
+  const {om, hrrr, nbm, rt, nwsRaw, hourly, cloudMap, marine} = data;
   const sunrise = {};
   (om?.daily?.time || []).forEach((d, i) => {
     const s = om.daily.sunrise?.[i]; if (s) { const [hh, mm] = s.split("T")[1].split(":"); sunrise[d] = +hh + (+mm) / 60; }
@@ -654,11 +758,13 @@ function computeRows(b, data, dates, win) {
     const ch = mergeHourly(n?.skyH, o?.cloudH), h0 = hours[0], h1 = hours[hours.length - 1];
     const cloudTrend = hours.length > 1 && ch[h0] != null && ch[h1] != null
       ? {a: Math.max(0, 100 - Math.round(ch[h0])), b: Math.max(0, 100 - Math.round(ch[h1])), h0, h1} : null;
+    const mar = marineWindow(marine?.[date], hours);
     return {date, hours, winEnd: win[1], n, o, u, sun, rain: rainCall,
             hrrr: hr, nbm: nb, hourlyRain, coldH,
             close: call.label === "GO" ? closeCalls({avgFeels: u.feelsAvg, feelsLow: u.feelsLow, wind: u.wind, rain: rainCall, sun}) : [],
             thunder: thunderInWindow(hourly, date, hours), precipIn: o?.precipIn ?? null,
-            windDir: wdir, windTag: windTag(wdir, b.onshore), cloudTrend, ...call};
+            windDir: wdir, windTag: windTag(wdir, b.onshore), cloudTrend,
+            waveFt: mar.waveFt, waterF: mar.waterF, ...call};
   });
 }
 async function evaluateBeach(b, dates, win = [WIN_START, WIN_END]) {
@@ -668,7 +774,11 @@ async function evaluateBeach(b, dates, win = [WIN_START, WIN_END]) {
 function buildResult(b, data, dates, win) {
   const key = w => w.join("-"), byWindow = {};
   for (const w of [win, ...WINDOWS.filter(x => key(x) !== key(win))]) byWindow[key(w)] = computeRows(b, data, dates, w);
-  return {beach: b, rows: byWindow[key(win)], byWindow, rt: data.rt, sources: {nws: !!data.nwsRaw, om: !!data.om, hrrr: !!(data.hrrr && Object.keys(data.hrrr).length), nbm: !!(data.nbm && Object.keys(data.nbm).length), redtide: data.rt.status !== "unavailable"}};
+  const almanac = buildAlmanac(data.om, dates, b.lat, b.lon);
+  return {beach: b, rows: byWindow[key(win)], byWindow, rt: data.rt, almanac,
+    sources: {nws: !!data.nwsRaw, om: !!data.om, hrrr: !!(data.hrrr && Object.keys(data.hrrr).length),
+              nbm: !!(data.nbm && Object.keys(data.nbm).length), redtide: data.rt.status !== "unavailable",
+              marine: !!(data.marine && Object.keys(data.marine).length)}};
 }
 
 /* ----------------------------------------------------------------------- UI */
@@ -929,18 +1039,28 @@ if (typeof document !== "undefined") {
         <td class="${rainCls}">${f(r.rain, "%")}<span class="small">NWS ${f(r.n?.rain, "%")} · OM ${f(r.o?.rain, "%")}${rainExtra}${rainSpread}</span>${rainMore ? `<span class="small">${rainMore}</span>` : ""}</td>
         <td class="${sunCls}">${f(r.sun, "%")}<span class="small">NWS ${r.n?.sky == null ? "—" : 100 - r.n.sky + "%"} · OM ${f(r.o?.sun, "%")}</span>${cloudTrend}</td>
         <td class="${windCls}">${f(r.u.wind, " mph")}<span class="small">NWS ${f(r.n?.wind)} · OM ${f(r.o?.wind)}</span>${windDir}</td>
+        <td>${f(r.waveFt, " ft")}</td>
+        <td>${f(r.waterF, "°")}</td>
         <td class="why">${esc(r.why)}${closeNote}</td></tr>`;
     }).join("");
     const stripRows = res.byWindow[winKey] || res.rows || [];
+    const alm = res.almanac || [];
+    const almHtml = alm.length ? `<div class="wrap" style="margin:6px 0 10px"><table class="ovt" style="min-width:0">
+      <thead><tr><th>🗓️ Day</th><th>☀️ Sunrise</th><th>🌅 Sunset</th><th>🌙 Moonrise</th><th>🌑 Moonset</th></tr></thead>
+      <tbody>${alm.map(a => `<tr>
+        <td style="text-align:left">${esc(dayLabel(a.date))}</td>
+        <td>${esc(a.sunrise)}</td><td>${esc(a.sunset)}</td>
+        <td>${esc(a.moonrise)}</td><td>${esc(a.moonset)}</td></tr>`).join("")}
+      </tbody></table></div>` : "";
     return `<h2>${esc(b.name)}</h2>
       <p class="meta">Red tide (FWC, 15 mi, 8 days): ${esc(rtTxt)} · ${wqTxt} · <a href="${b.link}" target="_blank" rel="noopener">VisitBeaches report</a></p>
-      ${warn}${dayStrip(stripRows, winKey)}${dayChart(stripRows, winKey, b.name)}${overview(res)}<div class="wrap"><table><thead><tr><th>Day</th><th>Call</th><th>Avg feels</th><th>Coldest hour</th><th>Rain</th><th>Sun</th><th>Wind (max)</th><th>Why</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+      ${warn}${dayStrip(stripRows, winKey)}${dayChart(stripRows, winKey, b.name)}${overview(res)}${almHtml}<div class="wrap"><table><thead><tr><th>Day</th><th>Call</th><th>Avg feels</th><th>Coldest hour</th><th>Rain</th><th>Sun</th><th>Wind (max)</th><th>Waves</th><th>Water</th><th>Why</th></tr></thead><tbody>${rows}</tbody></table></div>`;
   }
 
   const sel = document.getElementById("beachSel"), winSel = document.getElementById("winSel"),
         out = document.getElementById("out"), status = document.getElementById("status");
   let currentWin = [WIN_START, WIN_END], results = [], ripLevel = null, running = false, pending = false;
-  const CACHE = "beachForecast:v11:";
+  const CACHE = "beachForecast:v12:";
   const saveCache = choice => { try { localStorage.setItem(CACHE + choice, JSON.stringify({ts: Date.now(), rip: ripLevel, results})); } catch (_) {} };
   const loadCache = choice => {
     try { const c = JSON.parse(localStorage.getItem(CACHE + choice)); if (c && Date.now() - c.ts < 6 * 3600000) return c; } catch (_) {}
