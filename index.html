@@ -66,6 +66,16 @@
   .daystrip-title{font-size:14px;font-weight:700;margin:8px 0 4px}
   .chart-wrap{margin:8px 0 14px;background:#f8f9fa;border:1px solid #cfd4da;border-radius:8px;padding:12px 14px 10px;width:100%;box-sizing:border-box;color:#111}
   .chart-wrap svg{display:block;width:100%;height:auto}
+  /* GOES satellite panel */
+  .goes-panel{margin:0 0 14px;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--card)}
+  .goes-panel .goes-head{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:baseline;padding:8px 10px;font-size:13px;color:var(--muted);border-bottom:1px solid var(--line)}
+  .goes-panel .goes-head a{color:var(--accent)}
+  .goes-panel img{display:block;width:100%;height:auto;max-height:480px;object-fit:contain;background:#0a0c10}
+  .goes-thumb{margin:6px 0 10px;text-align:center}
+  .goes-thumb img{max-width:min(100%,320px);height:auto;border:1px solid var(--line);border-radius:6px;display:inline-block}
+  .goes-thumb .cap{font-size:11px;color:var(--muted);margin-top:2px}
+  .daycard .goes-mini{margin-top:4px}
+  .daycard .goes-mini img{max-width:100%;height:auto;border-radius:4px;border:1px solid #ccc}
 </style>
 </head>
 <body>
@@ -76,6 +86,23 @@
   <button id="refresh">Refresh</button>
   <span class="status" id="status"></span>
 </div>
+
+<!-- Live GOES-19 Southeast Band 13 (Clean IR) — same product for every day -->
+<div class="goes-panel" id="goesPanel">
+  <div class="goes-head">
+    <strong>GOES-19 Southeast · Band 13 IR</strong>
+    <span id="goesStamp">live</span>
+    <a href="https://www.star.nesdis.noaa.gov/GOES/sector_band.php?sat=G19&sector=se&band=13&length=12&dim=1" target="_blank" rel="noopener">1-hour loop / details</a>
+  </div>
+  <a href="https://www.star.nesdis.noaa.gov/GOES/sector_band.php?sat=G19&sector=se&band=13&length=12&dim=1" target="_blank" rel="noopener">
+    <img id="goesImg"
+         src="https://cdn.star.nesdis.noaa.gov/GOES19/ABI/SECTOR/se/13/1200x1200.jpg"
+         alt="GOES-19 Southeast Band 13 Clean IR"
+         loading="lazy"
+         decoding="async">
+  </a>
+</div>
+
 <div id="out"></div>
 
 <script>
@@ -670,15 +697,24 @@ if (typeof document !== "undefined") {
   }
   function dayStrip(rows, winKey) {
     if (!rows || !rows.length) return "";
+    const today = etParts(new Date()).date;
+    // Same live GOES image for every day (IR is current, not a forecast product).
+    // Only show a mini thumbnail on the "today" card so the strip stays compact.
+    const goesMiniSrc = "https://cdn.star.nesdis.noaa.gov/GOES19/ABI/SECTOR/se/13/600x600.jpg";
     const cards = rows.map(r => {
       const high = r.u?.peak ?? r.u?.feelsAvg;
       const low  = r.u?.low  ?? r.u?.feelsLow;
+      const isToday = r.date === today;
+      const mini = isToday
+        ? `<div class="goes-mini"><img src="${goesMiniSrc}" alt="GOES-19 SE Band 13 (live)" loading="lazy" decoding="async"><div class="meta">live IR</div></div>`
+        : "";
       return `<div class="daycard">
         <div class="dlabel">${esc(dayLabel(r.date))}</div>
         <div class="icon">${dayIcon(r)}</div>
         <div class="temps"><span>${high != null ? high + "°" : "—"}</span> / <span>${low != null ? low + "°" : "—"}</span></div>
         <div class="calltag ${cls(r.label)}">${r.label}</div>
         <div class="meta">💦${f(r.rain, "%")} <span class="sunicon">☀</span>${f(r.sun, "%")}<br>≋${f(r.u?.wind)} mph</div>
+        ${mini}
       </div>`;
     }).join("");
     return `<div class="daystrip-title">📅 ${winLabel(winKey.split("-").map(Number))} window — overview</div>
@@ -984,6 +1020,28 @@ if (typeof document !== "undefined") {
   document.getElementById("refresh").addEventListener("click", run);
   run();
   setInterval(() => { if (!document.hidden) run(); }, 30 * 60 * 1000);
+
+  // Keep the GOES IR image reasonably fresh (NOAA updates ~every 5 min).
+  (function refreshGoes() {
+    const img = document.getElementById("goesImg");
+    const stamp = document.getElementById("goesStamp");
+    if (!img) return;
+    const base = "https://cdn.star.nesdis.noaa.gov/GOES19/ABI/SECTOR/se/13/1200x1200.jpg";
+    const tick = () => {
+      if (document.hidden) return;
+      img.src = base + "?t=" + Date.now();
+      if (stamp) {
+        const now = new Date();
+        stamp.textContent = "updated " + now.toLocaleTimeString("en-US", {timeZone: ET, hour: "numeric", minute: "2-digit"});
+      }
+    };
+    setInterval(tick, 5 * 60 * 1000);
+    // light initial stamp
+    if (stamp) {
+      const now = new Date();
+      stamp.textContent = "loaded " + now.toLocaleTimeString("en-US", {timeZone: ET, hour: "numeric", minute: "2-digit"});
+    }
+  })();
 }
 </script>
 </body>
