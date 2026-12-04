@@ -66,14 +66,12 @@
   .daystrip-title{font-size:14px;font-weight:700;margin:8px 0 4px}
   .chart-wrap{margin:8px 0 14px;background:#f8f9fa;border:1px solid #cfd4da;border-radius:8px;padding:12px 14px 10px;width:100%;box-sizing:border-box;color:#111}
   .chart-wrap svg{display:block;width:100%;height:auto}
-  /* GOES satellite panel */
-  .goes-panel{margin:0 0 14px;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--card)}
-  .goes-panel .goes-head{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:baseline;padding:8px 10px;font-size:13px;color:var(--muted);border-bottom:1px solid var(--line)}
+  /* GOES satellite panel — left-aligned, natural size, no black bars */
+  .goes-panel{margin:0 0 14px;max-width:640px}
+  .goes-panel .goes-head{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:baseline;padding:0 0 6px;font-size:13px;color:var(--muted)}
   .goes-panel .goes-head a{color:var(--accent)}
-  .goes-panel img{display:block;width:100%;height:auto;max-height:480px;object-fit:contain;background:#0a0c10}
-  .goes-thumb{margin:6px 0 10px;text-align:center}
-  .goes-thumb img{max-width:min(100%,320px);height:auto;border:1px solid var(--line);border-radius:6px;display:inline-block}
-  .goes-thumb .cap{font-size:11px;color:var(--muted);margin-top:2px}
+  .goes-panel a.goes-img-link{display:inline-block;line-height:0;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:transparent}
+  .goes-panel img{display:block;width:100%;max-width:640px;height:auto}
   .daycard .goes-mini{margin-top:4px}
   .daycard .goes-mini img{max-width:100%;height:auto;border-radius:4px;border:1px solid #ccc}
 </style>
@@ -87,18 +85,19 @@
   <span class="status" id="status"></span>
 </div>
 
-<!-- Live GOES-19 Southeast Band 13 (Clean IR) — same product for every day -->
+<!-- Live GOES-19 Southeast Band 13 (Clean IR) — left side, no black borders -->
 <div class="goes-panel" id="goesPanel">
   <div class="goes-head">
     <strong>GOES-19 Southeast · Band 13 IR</strong>
     <span id="goesStamp">live</span>
     <a href="https://www.star.nesdis.noaa.gov/GOES/sector_band.php?sat=G19&sector=se&band=13&length=12&dim=1" target="_blank" rel="noopener">1-hour loop / details</a>
   </div>
-  <a href="https://www.star.nesdis.noaa.gov/GOES/sector_band.php?sat=G19&sector=se&band=13&length=12&dim=1" target="_blank" rel="noopener">
+  <a class="goes-img-link" href="https://www.star.nesdis.noaa.gov/GOES/sector_band.php?sat=G19&sector=se&band=13&length=12&dim=1" target="_blank" rel="noopener">
     <img id="goesImg"
          src="https://cdn.star.nesdis.noaa.gov/GOES19/ABI/SECTOR/se/13/1200x1200.jpg"
          alt="GOES-19 Southeast Band 13 Clean IR"
-         loading="lazy"
+         width="640"
+         height="640"
          decoding="async">
   </a>
 </div>
@@ -1021,26 +1020,95 @@ if (typeof document !== "undefined") {
   run();
   setInterval(() => { if (!document.hidden) run(); }, 30 * 60 * 1000);
 
-  // Keep the GOES IR image reasonably fresh (NOAA updates ~every 5 min).
-  (function refreshGoes() {
+  // Animated 1-hour GOES loop (12 frames × 5 min), left-aligned, no black bars.
+  // Uses the same timestamped frames NOAA serves on the sector_band page.
+  (function goesLoop() {
     const img = document.getElementById("goesImg");
     const stamp = document.getElementById("goesStamp");
     if (!img) return;
-    const base = "https://cdn.star.nesdis.noaa.gov/GOES19/ABI/SECTOR/se/13/1200x1200.jpg";
-    const tick = () => {
-      if (document.hidden) return;
-      img.src = base + "?t=" + Date.now();
-      if (stamp) {
-        const now = new Date();
-        stamp.textContent = "updated " + now.toLocaleTimeString("en-US", {timeZone: ET, hour: "numeric", minute: "2-digit"});
-      }
-    };
-    setInterval(tick, 5 * 60 * 1000);
-    // light initial stamp
-    if (stamp) {
-      const now = new Date();
-      stamp.textContent = "loaded " + now.toLocaleTimeString("en-US", {timeZone: ET, hour: "numeric", minute: "2-digit"});
+
+    const SIZE = "1200x1200";
+    const CDN = "https://cdn.star.nesdis.noaa.gov/GOES19/ABI/SECTOR/se/13/";
+    const FALLBACK = CDN + SIZE + ".jpg";
+    const FRAME_MS = 400;          // animation speed
+    const REBUILD_MS = 5 * 60 * 1000;
+    let frames = [];
+    let idx = 0;
+    let timer = null;
+
+    function pad(n, w) { return String(n).padStart(w, "0"); }
+
+    // NOAA names: YYYYDDDHHMM_GOES19-ABI-se-13-1200x1200.jpg  (UTC, 5-min steps)
+    function frameName(d) {
+      const y = d.getUTCFullYear();
+      const start = Date.UTC(y, 0, 0);
+      const doy = Math.floor((d - start) / 86400000);
+      const hh = pad(d.getUTCHours(), 2);
+      const mm = pad(d.getUTCMinutes(), 2);
+      return `${y}${pad(doy, 3)}${hh}${mm}_GOES19-ABI-se-13-${SIZE}.jpg`;
     }
+
+    function buildFrames() {
+      // Align to last completed 5-minute slot, then go back 11 more (= 1 hour)
+      const now = new Date();
+      const t = new Date(now);
+      t.setUTCSeconds(0, 0);
+      t.setUTCMinutes(Math.floor(t.getUTCMinutes() / 5) * 5);
+      // NOAA usually lags a few minutes; step back one slot for safety
+      t.setUTCMinutes(t.getUTCMinutes() - 5);
+
+      const list = [];
+      for (let i = 11; i >= 0; i--) {
+        const d = new Date(t.getTime() - i * 5 * 60 * 1000);
+        list.push(CDN + frameName(d));
+      }
+      return list;
+    }
+
+    function preload(urls) {
+      return Promise.all(urls.map(src => new Promise(resolve => {
+        const im = new Image();
+        im.onload = () => resolve(src);
+        im.onerror = () => resolve(null);
+        im.src = src;
+      }))).then(results => results.filter(Boolean));
+    }
+
+    function show(src) {
+      img.src = src;
+    }
+
+    function animate() {
+      if (document.hidden || !frames.length) return;
+      show(frames[idx % frames.length]);
+      idx++;
+    }
+
+    async function rebuild() {
+      const candidates = buildFrames();
+      const ok = await preload(candidates);
+      if (ok.length) {
+        frames = ok;
+        idx = 0;
+        if (stamp) {
+          const now = new Date();
+          stamp.textContent = "loop " + now.toLocaleTimeString("en-US", {
+            timeZone: ET, hour: "numeric", minute: "2-digit"
+          }) + ` (${ok.length} frames)`;
+        }
+      } else {
+        // Directory naming sometimes drifts; fall back to the always-current latest
+        frames = [FALLBACK + "?t=" + Date.now()];
+        if (stamp) stamp.textContent = "live (latest)";
+      }
+      if (!timer) timer = setInterval(animate, FRAME_MS);
+    }
+
+    rebuild();
+    setInterval(() => { if (!document.hidden) rebuild(); }, REBUILD_MS);
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) rebuild();
+    });
   })();
 }
 </script>
