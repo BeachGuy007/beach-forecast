@@ -104,6 +104,9 @@
   </a>
 </div>
 
+<!-- Almanac under GOES -->
+<div id="topAlmanac" class="wrap" style="margin:0 0 12px"></div>
+
 <div id="out"></div>
 
 <script>
@@ -996,6 +999,17 @@ if (typeof document !== "undefined") {
       </svg>
     </div>`;
   }
+  function almanacHtml(res) {
+    const alm = res?.almanac || [];
+    if (!alm.length) return "";
+    return `<table class="ovt" style="min-width:0">
+      <thead><tr><th>🗓️ Day</th><th>☀️ Sunrise</th><th>🌅 Sunset</th><th>🌙 Moonrise</th><th>🌑 Moonset</th></tr></thead>
+      <tbody>${alm.map(a => `<tr>
+        <td style="text-align:left">${esc(dayLabel(a.date))}</td>
+        <td>${esc(a.sunrise)}</td><td>${esc(a.sunset)}</td>
+        <td>${esc(a.moonrise)}</td><td>${esc(a.moonset)}</td></tr>`).join("")}
+      </tbody></table>`;
+  }
   function overview(res) {
     const keys = Object.keys(res.byWindow);
     if (keys.length < 2) return "";
@@ -1047,17 +1061,9 @@ if (typeof document !== "undefined") {
         <td>${f(r.waterF, "°")}</td>
         <td class="why">${esc(r.why)}${closeNote}</td></tr>`;
     }).join("");
-    const alm = res.almanac || [];
-    const almHtml = alm.length ? `<div class="wrap" style="margin:6px 0 10px"><table class="ovt" style="min-width:0">
-      <thead><tr><th>🗓️ Day</th><th>☀️ Sunrise</th><th>🌅 Sunset</th><th>🌙 Moonrise</th><th>🌑 Moonset</th></tr></thead>
-      <tbody>${alm.map(a => `<tr>
-        <td style="text-align:left">${esc(dayLabel(a.date))}</td>
-        <td>${esc(a.sunrise)}</td><td>${esc(a.sunset)}</td>
-        <td>${esc(a.moonrise)}</td><td>${esc(a.moonset)}</td></tr>`).join("")}
-      </tbody></table></div>` : "";
     return `<h2>${esc(b.name)}</h2>
       <p class="meta">Red tide (FWC, 15 mi, 8 days): ${esc(rtTxt)} · ${wqTxt} · <a href="${b.link}" target="_blank" rel="noopener">VisitBeaches report</a></p>
-      ${warn}${almHtml}<div class="wrap"><table><thead><tr><th>Day</th><th>Call</th><th>Avg feels</th><th>Coldest hour</th><th>Rain</th><th>Sun</th><th>Wind (max)</th><th>Waves</th><th>Water</th><th>Why</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+      ${warn}<div class="wrap"><table><thead><tr><th>Day</th><th>Call</th><th>Avg feels</th><th>Coldest hour</th><th>Rain</th><th>Sun</th><th>Wind (max)</th><th>Waves</th><th>Water</th><th>Why</th></tr></thead><tbody>${rows}</tbody></table></div>`;
   }
 
   const sel = document.getElementById("beachSel"), winSel = document.getElementById("winSel"),
@@ -1095,10 +1101,12 @@ if (typeof document !== "undefined") {
         topOv.innerHTML = "";
       }
     }
+    const almEl = document.getElementById("topAlmanac");
+    if (almEl) almEl.innerHTML = res ? almanacHtml(res) : "";
     const chartHtml = res
       ? dayChart(res.byWindow[key] || res.rows || [], key, res.beach.name)
       : "";
-    out.innerHTML = ripHtml() + chartHtml + results.map(r => render(r, key)).join("");
+    out.innerHTML = chartHtml + ripHtml() + results.map(r => render(r, key)).join("");
     out.querySelectorAll("details").forEach(d => { if (openKeys.has(d.dataset.k)) d.open = true; });
   }
   function refreshLabels() {
