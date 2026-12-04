@@ -415,6 +415,27 @@ function moonTimes(dateStr, lat, lon) {
     return {moonrise: "—", moonset: "—"};
   }
 }
+function getMoonPhase(when = new Date()) {
+  // Match Python environment.get_moon_phase(): illumination % and waxing/waning label.
+  // Approximate lunar phase from mean elongation (no external deps).
+  const ms = when instanceof Date ? when.getTime() : Date.now();
+  const jd = ms / 86400000 + 2440587.5;
+  const T = (jd - 2451545.0) / 36525;
+  // Mean elongation of the Moon (Meeus)
+  const D = (297.8501921 + 445267.1114034 * T) % 360;
+  const phaseAngle = ((D + 360) % 360) * Math.PI / 180; // 0 = new, 180 = full
+  const illumination = Math.round((1 - Math.cos(phaseAngle)) / 2 * 100);
+  // Age proxy: 0 at new, ~14.8 at full
+  const age = ((D + 360) % 360) / 360 * 29.53058867;
+  const waxing = age <= 29.53058867 / 2;
+  let name, emoji;
+  if (illumination < 15) { name = "New Moon"; emoji = "🌑"; }
+  else if (illumination < 40) { name = "Crescent"; emoji = waxing ? "🌒" : "🌘"; }
+  else if (illumination < 60) { name = "Half Moon"; emoji = waxing ? "🌓" : "🌗"; }
+  else if (illumination < 85) { name = "Gibbous"; emoji = waxing ? "🌔" : "🌖"; }
+  else { name = "Full Moon"; emoji = "🌕"; }
+  return { name, emoji, illumination };
+}
 function buildAlmanac(om, dates, lat, lon) {
   const sun = {};
   (om?.daily?.time || []).forEach((d, i) => {
@@ -1002,7 +1023,9 @@ if (typeof document !== "undefined") {
   function almanacHtml(res) {
     const alm = res?.almanac || [];
     if (!alm.length) return "";
-    return `<table class="ovt" style="min-width:0">
+    const moon = getMoonPhase();
+    const moonLine = `<p style="margin:0 0 6px 0;color:var(--muted)"><b>${moon.emoji} Moon: ${esc(moon.name)} (${moon.illumination}% illuminated)</b></p>`;
+    return moonLine + `<table class="ovt" style="min-width:0">
       <thead><tr><th>🗓️ Day</th><th>☀️ Sunrise</th><th>🌅 Sunset</th><th>🌙 Moonrise</th><th>🌑 Moonset</th></tr></thead>
       <tbody>${alm.map(a => `<tr>
         <td style="text-align:left">${esc(dayLabel(a.date))}</td>
