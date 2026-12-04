@@ -427,12 +427,17 @@ function moonPhaseLabel(illumination, waxing) {
   return { name: "Gibbous", emoji: waxing ? "🌔" : "🌖" };
 }
 function getMoonPhase(when = new Date()) {
-  // Approximate lunar phase from mean elongation (Meeus); no external deps.
+  // Meeus, Astronomical Algorithms ch. 48: phase angle with periodic corrections (within 1 percentage point of an ephemeris).
   const ms = new Date(when).getTime();
-  const jd = ms / 86400000 + 2440587.5;
-  const T = (jd - 2451545.0) / 36525;
-  const D = ((297.8501921 + 445267.1114034 * T) % 360 + 360) % 360; // 0 = new, 180 = full
-  const illumination = Math.round((1 - Math.cos(D * Math.PI / 180)) / 2 * 100);
+  const T = (ms / 86400000 + 2440587.5 - 2451545.0) / 36525;
+  const rad = Math.PI / 180, norm = x => ((x % 360) + 360) % 360;
+  const D  = norm(297.8501921 + 445267.1114034 * T - 0.0018819 * T * T + T ** 3 / 545868 - T ** 4 / 113065000); // mean elongation
+  const M  = norm(357.5291092 + 35999.0502909 * T - 0.0001536 * T * T + T ** 3 / 24490000);  // Sun mean anomaly
+  const Mp = norm(134.9633964 + 477198.8675055 * T + 0.0087414 * T * T + T ** 3 / 69699 - T ** 4 / 14712000); // Moon mean anomaly
+  const i = 180 - D - 6.289 * Math.sin(Mp * rad) + 2.100 * Math.sin(M * rad)
+    - 1.274 * Math.sin((2 * D - Mp) * rad) - 0.658 * Math.sin(2 * D * rad)
+    - 0.214 * Math.sin(2 * Mp * rad) - 0.110 * Math.sin(D * rad);          // phase angle: 180 = new, 0 = full
+  const illumination = Math.round((1 + Math.cos(i * rad)) / 2 * 100);
   const waxing = D <= 180;
   return { ...moonPhaseLabel(illumination, waxing), illumination };
 }

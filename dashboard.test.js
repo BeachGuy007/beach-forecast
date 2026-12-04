@@ -196,3 +196,12 @@ test("getMoonPhase returns a consistent label for known dates", () => {
   const nw = plain(T.getMoonPhase(new Date("2025-12-20T01:43:00Z")));     // new moon
   assert.equal(nw.name, "New Moon");
 });
+
+test("moon illumination matches an ephemeris (17.4% on 2026-12-04 16:00 UTC; 54.5% on 2026-12-17)", () => {
+  const { T } = load();
+  const a = plain(T.getMoonPhase(new Date("2026-12-04T16:00:00Z")));
+  assert.ok(Math.abs(a.illumination - 17.4) <= 1, `got ${a.illumination}`);
+  assert.equal(a.name, "New Moon");
+  const b = plain(T.getMoonPhase(new Date("2026-12-17T16:00:00Z")));
+  assert.ok(Math.abs(b.illumination - 54.5) <= 1, `got ${b.illumination}`);
+});
