@@ -54,10 +54,10 @@ test("missing coldest-hour feels-like is UNKNOWN (not GO)", () => {
 
 test("close calls: only values that pass by a small margin", () => {
   const { T } = load();
-  assert.deepEqual(plain(T.closeCalls({ avgFeels: 73, feelsLow: 71, wind: 14, rain: 42, sun: 53 })),
-    ["feels 73° (limit 72°)", "coldest hour 71° (limit 70°)", "wind 14 mph (limit 15)", "rain 42% (limit 45%)", "sun 53% (limit 50%)"]);
+  assert.deepEqual(plain(T.closeCalls({ avgFeels: 75, feelsLow: 73, wind: 14, rain: 42, sun: 53 })),
+    ["feels 75° (limit 74°)", "coldest hour 73° (limit 72°)", "wind 14 mph (limit 15)", "rain 42% (limit 45%)", "sun 53% (limit 50%)"]);
   assert.deepEqual(plain(T.closeCalls({ avgFeels: 80, feelsLow: 78, wind: 8, rain: 10, sun: 90 })), []);
-  assert.deepEqual(plain(T.closeCalls({ avgFeels: 71, feelsLow: 69, wind: 22, rain: 50, sun: 40 })), []);   // already failing
+  assert.deepEqual(plain(T.closeCalls({ avgFeels: 73, feelsLow: 71, wind: 22, rain: 50, sun: 40 })), []);   // already failing
 });
 
 // ------------------------------------------------------------------ rain families
@@ -167,8 +167,8 @@ test("results are saved and shown instantly on the next visit", async () => {
   const b = stubBrowser();
   load({ document: b.document, localStorage: b.localStorage, fetch: b.fetch });
   await settle();
-  assert.ok(b.store["beachForecast:v11:Siesta Key"]);
-  const b2 = stubBrowser(); b2.store["beachForecast:v11:Siesta Key"] = b.store["beachForecast:v11:Siesta Key"];
+  assert.ok(b.store["beachForecast:v12:Siesta Key"]);
+  const b2 = stubBrowser(); b2.store["beachForecast:v12:Siesta Key"] = b.store["beachForecast:v12:Siesta Key"];
   load({ document: b2.document, localStorage: b2.localStorage, fetch: b2.fetch });
   assert.match(b2.els.out.innerHTML, /Siesta Key/);       // painted from the saved copy before any network answer
 });
