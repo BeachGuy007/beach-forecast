@@ -1090,12 +1090,15 @@ if (typeof document !== "undefined") {
     if (topOv) {
       if (res) {
         const stripRows = res.byWindow[key] || res.rows || [];
-        topOv.innerHTML = dayStrip(stripRows, key) + dayChart(stripRows, key, res.beach.name);
+        topOv.innerHTML = dayStrip(stripRows, key);
       } else {
         topOv.innerHTML = "";
       }
     }
-    out.innerHTML = ripHtml() + results.map(r => render(r, key)).join("");
+    const chartHtml = res
+      ? dayChart(res.byWindow[key] || res.rows || [], key, res.beach.name)
+      : "";
+    out.innerHTML = ripHtml() + chartHtml + results.map(r => render(r, key)).join("");
     out.querySelectorAll("details").forEach(d => { if (openKeys.has(d.dataset.k)) d.open = true; });
   }
   function refreshLabels() {
