@@ -1061,10 +1061,14 @@ if (typeof document !== "undefined") {
         <td>${f(r.waterF, "°")}</td>
         <td class="why">${esc(r.why)}${closeNote}</td></tr>`;
     }).join("");
-    return `<h2>${esc(b.name)}</h2>
+    const header = `<h2>${esc(b.name)}</h2>
       <p class="meta">Red tide (FWC, 15 mi, 8 days): ${esc(rtTxt)} · ${wqTxt} · <a href="${b.link}" target="_blank" rel="noopener">VisitBeaches report</a></p>
-      ${warn}<div class="wrap"><table><thead><tr><th>Day</th><th>Call</th><th>Avg feels</th><th>Coldest hour</th><th>Rain</th><th>Sun</th><th>Wind (max)</th><th>Waves</th><th>Water</th><th>Why</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+      ${warn}`;
+    const table = `<div class="wrap"><table><thead><tr><th>Day</th><th>Call</th><th>Avg feels</th><th>Coldest hour</th><th>Rain</th><th>Sun</th><th>Wind (max)</th><th>Waves</th><th>Water</th><th>Why</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+    return { header, table, html: header + table };
   }
+  function renderHeader(res, winKey) { return render(res, winKey).header; }
+  function renderTable(res, winKey) { return render(res, winKey).table; }
 
   const sel = document.getElementById("beachSel"), winSel = document.getElementById("winSel"),
         out = document.getElementById("out"), status = document.getElementById("status");
@@ -1106,7 +1110,20 @@ if (typeof document !== "undefined") {
     const chartHtml = res
       ? dayChart(res.byWindow[key] || res.rows || [], key, res.beach.name)
       : "";
-    out.innerHTML = chartHtml + ripHtml() + results.map(r => render(r, key)).join("");
+    // Order in #out: Rip → beach header/meta → charts → detail table(s)
+    if (!res) {
+      out.innerHTML = ripHtml();
+    } else if (sel.value === "ALL") {
+      // Rip → each beach header; charts sit under the primary beach header; then that beach's table
+      out.innerHTML = ripHtml() + results.map(r => {
+        const parts = render(r, key);
+        const charts = (r.beach.name === res.beach.name) ? chartHtml : "";
+        return parts.header + charts + parts.table;
+      }).join("");
+    } else {
+      const parts = render(res, key);
+      out.innerHTML = ripHtml() + parts.header + chartHtml + parts.table;
+    }
     out.querySelectorAll("details").forEach(d => { if (openKeys.has(d.dataset.k)) d.open = true; });
   }
   function refreshLabels() {
