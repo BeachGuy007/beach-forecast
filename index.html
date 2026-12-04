@@ -83,6 +83,10 @@
   <span class="status" id="status"></span>
 </div>
 
+<!-- Multi-window GO/NO-GO summary + day-strip overview + charts (above satellite) -->
+<div id="topSummary" class="wrap" style="margin:0 0 12px"></div>
+<div id="topOverview" style="margin:0 0 14px"></div>
+
 <!-- Live GOES-19 Southeast Band 13 (Clean IR) — left side, no black borders -->
 <div class="goes-panel" id="goesPanel">
   <div class="goes-head">
@@ -1043,7 +1047,6 @@ if (typeof document !== "undefined") {
         <td>${f(r.waterF, "°")}</td>
         <td class="why">${esc(r.why)}${closeNote}</td></tr>`;
     }).join("");
-    const stripRows = res.byWindow[winKey] || res.rows || [];
     const alm = res.almanac || [];
     const almHtml = alm.length ? `<div class="wrap" style="margin:6px 0 10px"><table class="ovt" style="min-width:0">
       <thead><tr><th>🗓️ Day</th><th>☀️ Sunrise</th><th>🌅 Sunset</th><th>🌙 Moonrise</th><th>🌑 Moonset</th></tr></thead>
@@ -1054,7 +1057,7 @@ if (typeof document !== "undefined") {
       </tbody></table></div>` : "";
     return `<h2>${esc(b.name)}</h2>
       <p class="meta">Red tide (FWC, 15 mi, 8 days): ${esc(rtTxt)} · ${wqTxt} · <a href="${b.link}" target="_blank" rel="noopener">VisitBeaches report</a></p>
-      ${warn}${dayStrip(stripRows, winKey)}${dayChart(stripRows, winKey, b.name)}${overview(res)}${almHtml}<div class="wrap"><table><thead><tr><th>Day</th><th>Call</th><th>Avg feels</th><th>Coldest hour</th><th>Rain</th><th>Sun</th><th>Wind (max)</th><th>Waves</th><th>Water</th><th>Why</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+      ${warn}${almHtml}<div class="wrap"><table><thead><tr><th>Day</th><th>Call</th><th>Avg feels</th><th>Coldest hour</th><th>Rain</th><th>Sun</th><th>Wind (max)</th><th>Waves</th><th>Water</th><th>Why</th></tr></thead><tbody>${rows}</tbody></table></div>`;
   }
 
   const sel = document.getElementById("beachSel"), winSel = document.getElementById("winSel"),
@@ -1076,6 +1079,22 @@ if (typeof document !== "undefined") {
   function renderAll() {
     const openKeys = new Set([...document.querySelectorAll("details[open]")].map(d => d.dataset.k));
     const key = currentWin.join("-");
+    // Summary + day-strip + charts at top (before GOES): selected beach, or Primary when showing All
+    const choice = sel.value;
+    const res = choice === "ALL"
+      ? (results.find(r => r.beach.name === PRIMARY) || results[0])
+      : results[0];
+    const top = document.getElementById("topSummary");
+    const topOv = document.getElementById("topOverview");
+    if (top) top.innerHTML = res ? overview(res) : "";
+    if (topOv) {
+      if (res) {
+        const stripRows = res.byWindow[key] || res.rows || [];
+        topOv.innerHTML = dayStrip(stripRows, key) + dayChart(stripRows, key, res.beach.name);
+      } else {
+        topOv.innerHTML = "";
+      }
+    }
     out.innerHTML = ripHtml() + results.map(r => render(r, key)).join("");
     out.querySelectorAll("details").forEach(d => { if (openKeys.has(d.dataset.k)) d.open = true; });
   }
