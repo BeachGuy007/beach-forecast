@@ -7,12 +7,12 @@
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <!--
   Live Beach Go/No-Go. One file, no build step; host it anywhere (GitHub Pages works).
-  It calls NWS (api.weather.gov), Open-Meteo and FWC straight from the browser.
+  It calls NWS (api.weather.gov), Open-Meteo, FWC and NOAA CO-OPS (tides) straight from the browser.
   Same rules as the Python reports: NWS and Open-Meteo averaged 50/50 for air temperature,
   humidity and wind; feels-like is the NWS rule applied once to that blend (heat index at
   >=80F, wind chill at <=50F and wind >3 mph, else air temperature). Sun % = 100 - cloud cover;
   rain = average of two source families (NWS and Open-Meteo). NWS hourly can force a NO-GO
-  when rain is imminent.
+  when rain is imminent. Tides use the same NOAA stations and minute offsets as the Python email.
   Water quality links to the exact Florida Healthy Beaches sample site
   (no client scrape — CORS blocks it). Crowd model stays in Python reports.
  -->
@@ -145,6 +145,23 @@ let BEACHES = [
   {name:"Coquina", onshore:248, lat:27.447368, lon:-82.691881, link:"https://visitbeaches.org/beach/8/report/54287"},
   {name:"Caspersen Beach", onshore:245, lat:27.056048, lon:-82.442835, link:"https://visitbeaches.org/beach/40/report/64770", proxy:true},
 ];
+
+/* NOAA tide stations + minute offsets (same mapping as Python beaches.py). */
+const TIDE_STATIONS = {
+  "Bean Point (Anna Maria)": {id: "8726347", name: "Egmont Key, Tampa Bay entrance", offsetMin: 0},
+  "Lido Beach": {id: "8726083", name: "Sarasota", offsetMin: -20},
+  "Siesta Key": {id: "8726083", name: "Sarasota", offsetMin: -20},
+  "Nokomis Beach": {id: "8725858", name: "Venice, Gulf of America", offsetMin: 0},
+  "Caspersen Beach": {id: "8725858", name: "Venice, Gulf of America", offsetMin: -5},
+  "Blind Pass Beach": {id: "8725809", name: "Manasota, Lemon Bay", offsetMin: -40},
+  "Manasota Key Beach": {id: "8725809", name: "Manasota, Lemon Bay", offsetMin: -50},
+  "Sunset Beach (Treasure Island)": {id: "8726347", name: "Egmont Key, Tampa Bay entrance", offsetMin: 15},
+  "Pass-a-Grille Beach (South)": {id: "8726347", name: "Egmont Key, Tampa Bay entrance", offsetMin: 5},
+  "Fort DeSoto": {id: "8726347", name: "Egmont Key, Tampa Bay entrance", offsetMin: 0},
+  "Manatee/Holmes Beach": {id: "8726347", name: "Egmont Key, Tampa Bay entrance", offsetMin: 0},
+  "Coquina": {id: "8726347", name: "Egmont Key, Tampa Bay entrance", offsetMin: 0},
+};
+const tideStationCache = new Map(); // stationId|begin|end -> predictions by date
 
 /* Florida Healthy Beaches sample sites (same mapping as Python). Links only — no CORS scrape. */
 const BACTERIA_SITES = {
@@ -354,6 +371,90 @@ function marineWindow(marineDay, hours) {
     waterF: ss.length ? Math.round(ss.reduce((a, b) => a + b, 0) / ss.length * 9 / 5 + 32) : null,
   };
 }
+
+/* NOAA CO-OPS hi/lo predictions (same stations/offsets as the Python email report). */
+function fmtTideClock(hh, mm) {
+  const h12 = hh % 12 || 12;
+  return `${h12}:${String(mm).padStart(2, "0")}${hh < 12 ? "am" : "pm"}`;
+}
+function shiftTideEvents(byDate, offsetMin) {
+  if (!byDate || !offsetMin) return byDate;
+  const shifted = {};
+  for (const [dStr, events] of Object.entries(byDate)) {
+    // Station times are already local (lst_ldt). Apply a fixed minute offset and
+    // re-bucket by calendar day when the shift crosses midnight.
+    for (const ev of events) {
+      let total = ev.hh * 60 + ev.mm + offsetMin;
+      let dayDelta = 0;
+      if (total < 0) { dayDelta = -1; total += 24 * 60; }
+      else if (total >= 24 * 60) { dayDelta = 1; total -= 24 * 60; }
+      const hour = Math.floor(total / 60), minute = total % 60;
+      const baseMs = Date.parse(dStr + "T12:00:00Z") + dayDelta * 86400000;
+      const key = new Date(baseMs).toISOString().slice(0, 10);
+      (shifted[key] ??= []).push({
+        t: fmtTideClock(hour, minute),
+        type: ev.type,
+        v: ev.v,
+        hh: hour,
+        mm: minute,
+        sort: hour * 60 + minute,
+      });
+    }
+  }
+  for (const k of Object.keys(shifted)) shifted[k].sort((a, b) => a.sort - b.sort);
+  return shifted;
+}
+async function fetchTidesForStation(stationId, dates) {
+  if (!stationId || !dates?.length) return null;
+  const sorted = [...dates].sort();
+  const begin = sorted[0].replace(/-/g, ""), end = sorted[sorted.length - 1].replace(/-/g, "");
+  const cacheKey = `${stationId}|${begin}|${end}`;
+  if (tideStationCache.has(cacheKey)) return tideStationCache.get(cacheKey);
+  const params = new URLSearchParams({
+    station: stationId,
+    product: "predictions",
+    datum: "MLLW",
+    time_zone: "lst_ldt",
+    interval: "hilo",
+    units: "english",
+    application: "BeachBot",
+    format: "json",
+    begin_date: begin,
+    end_date: end,
+  });
+  const data = await getJson("https://api.tidesandcurrents.noaa.gov/api/prod/datagetter?" + params.toString(), 2);
+  if (!data || data.error || !data.predictions) {
+    tideStationCache.set(cacheKey, null);
+    return null;
+  }
+  const out = {};
+  for (const p of data.predictions) {
+    const dStr = p.t.slice(0, 10);
+    const hh = +p.t.slice(11, 13), mm = +p.t.slice(14, 16);
+    (out[dStr] ??= []).push({
+      t: fmtTideClock(hh, mm),
+      type: p.type, // H or L
+      v: Math.round(+p.v * 10) / 10,
+      hh, mm,
+      sort: hh * 60 + mm,
+    });
+  }
+  for (const k of Object.keys(out)) out[k].sort((a, b) => a.sort - b.sort);
+  tideStationCache.set(cacheKey, out);
+  return out;
+}
+async function fetchTides(b, dates) {
+  const info = TIDE_STATIONS[b.name];
+  if (!info) return {byDate: null, stationName: ""};
+  const raw = await fetchTidesForStation(info.id, dates);
+  if (!raw) return {byDate: null, stationName: info.name};
+  return {byDate: shiftTideEvents(raw, info.offsetMin || 0), stationName: info.name};
+}
+function tideLineForDay(events) {
+  if (!events?.length) return "—";
+  return events.map(e => `${e.type === "H" ? "H" : "L"} ${e.t} (${e.v}ft)`).join(" · ");
+}
+
 /* Compact local almanac: sunrise/sunset from Open-Meteo daily; moonrise/moonset via Meeus-style approx. */
 function parseOmClock(iso) {
   if (!iso || typeof iso !== "string") return null;
@@ -756,12 +857,13 @@ function closeCalls({avgFeels, feelsLow, wind, rain, sun}) {
 }
 
 /* ----------------------------------------------------------- beach pipeline */
-async function fetchBeachData(b) {
+async function fetchBeachData(b, dates) {
   const om = await fetchOM(b);
-  const [hrrr, nbm, rt, nwsRaw, hourly, cloudMap, marine] = await Promise.all([
-    fetchHRRR(b), fetchNBM(b), fetchRedTide(b), fetchNWS(b), fetchNWSHourly(b), fetchCloud(b), fetchMarine(b)
+  const [hrrr, nbm, rt, nwsRaw, hourly, cloudMap, marine, tides] = await Promise.all([
+    fetchHRRR(b), fetchNBM(b), fetchRedTide(b), fetchNWS(b), fetchNWSHourly(b), fetchCloud(b), fetchMarine(b),
+    fetchTides(b, dates || nextDates(7))
   ]);
-  return {om, hrrr, nbm, rt, nwsRaw, hourly, cloudMap, marine};
+  return {om, hrrr, nbm, rt, nwsRaw, hourly, cloudMap, marine, tides};
 }
 function computeRows(b, data, dates, win) {
   const {om, hrrr, nbm, rt, nwsRaw, hourly, cloudMap, marine} = data;
@@ -801,17 +903,18 @@ function computeRows(b, data, dates, win) {
   });
 }
 async function evaluateBeach(b, dates, win = [WIN_START, WIN_END]) {
-  const data = await fetchBeachData(b);
+  const data = await fetchBeachData(b, dates);
   return buildResult(b, data, dates, win);
 }
 function buildResult(b, data, dates, win) {
   const key = w => w.join("-"), byWindow = {};
   for (const w of [win, ...WINDOWS.filter(x => key(x) !== key(win))]) byWindow[key(w)] = computeRows(b, data, dates, w);
   const almanac = buildAlmanac(data.om, dates, b.lat, b.lon);
-  return {beach: b, rows: byWindow[key(win)], byWindow, rt: data.rt, almanac,
+  return {beach: b, rows: byWindow[key(win)], byWindow, rt: data.rt, almanac, tides: data.tides || null,
     sources: {nws: !!data.nwsRaw, om: !!data.om, hrrr: !!(data.hrrr && Object.keys(data.hrrr).length),
               nbm: !!(data.nbm && Object.keys(data.nbm).length), redtide: data.rt.status !== "unavailable",
-              marine: !!(data.marine && Object.keys(data.marine).length)}};
+              marine: !!(data.marine && Object.keys(data.marine).length),
+              tides: !!(data.tides && data.tides.byDate)}};
 }
 
 /* ----------------------------------------------------------------------- UI */
@@ -1060,8 +1163,10 @@ if (typeof document !== "undefined") {
       const nearest = mapping.match === "nearest" ? ` <span class="small">(nearest)</span>` : "";
       wqTxt = `Water quality: <a href="${href}" target="_blank" rel="noopener">${esc(label)}</a>${nearest}`;
     }
-    const sourceWarn = [!src.nws && "NWS unavailable", !src.om && "Open-Meteo unavailable", !src.redtide && "Red tide unavailable"].filter(Boolean);
+    const sourceWarn = [!src.nws && "NWS unavailable", !src.om && "Open-Meteo unavailable", !src.redtide && "Red tide unavailable", !src.tides && "Tides unavailable"].filter(Boolean);
     const warn = (sourceWarn.length ? `<p class="err">Source status: ${sourceWarn.join("; ")}.</p>` : "");
+    const tideByDate = res.tides?.byDate || null;
+    const tideStation = res.tides?.stationName || "";
     const rows = (res.byWindow[winKey] || res.rows).map(r => {
       const win = `${hourLabel(r.hours[0])}–${hourLabel(r.winEnd)}`;
       const coldCls = r.u.feelsLow != null && r.u.feelsLow < GO_FEELS_LOW_MIN ? "bad" : "";
@@ -1077,6 +1182,7 @@ if (typeof document !== "undefined") {
       const closeNote = r.close?.length ? `<span class="small">close call: ${esc(r.close.join(", "))}</span>` : "";
       const cloudTrend = r.cloudTrend ? `<span class="small">sun ${r.cloudTrend.a}%→${r.cloudTrend.b}% (${hourLabel(r.cloudTrend.h0)}→${hourLabel(r.cloudTrend.h1)})</span>` : "";
       const windDir = r.windDir == null ? "" : `<span class="small">from ${compass(r.windDir)} · ${r.windTag}</span>`;
+      const tideTxt = tideLineForDay(tideByDate?.[r.date]);
       return `<tr>
         <td>${esc(dayLabel(r.date))}<span class="small">${win}</span></td>
         <td class="call ${cls(r.label)}">${r.label}</td>
@@ -1087,12 +1193,14 @@ if (typeof document !== "undefined") {
         <td class="${windCls}">${f(r.u.wind, " mph")}<span class="small">NWS ${f(r.n?.wind)} · OM ${f(r.o?.wind)}</span>${windDir}</td>
         <td>${f(r.waveFt, " ft")}</td>
         <td>${f(r.waterF, "°")}</td>
+        <td class="why" style="text-align:left;font-size:12px">${esc(tideTxt)}</td>
         <td class="why">${esc(r.why)}${closeNote}</td></tr>`;
     }).join("");
     const header = `<h2>${esc(b.name)}</h2>
       <p class="meta">Red tide (FWC, 15 mi, 8 days): ${esc(rtTxt)} · ${wqTxt} · <a href="${b.link}" target="_blank" rel="noopener">VisitBeaches report</a></p>
+      ${tideStation ? `<p class="meta">🌊 Tides (NOAA ${esc(tideStation)}; station times shifted to the beach)</p>` : `<p class="meta">🌊 Tides: unavailable</p>`}
       ${warn}`;
-    const table = `<div class="wrap"><table><thead><tr><th>Day</th><th>Call</th><th>Avg feels</th><th>Coldest hour</th><th>Rain</th><th>Sun</th><th>Wind (max)</th><th>Waves</th><th>Water</th><th>Why</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+    const table = `<div class="wrap"><table><thead><tr><th>Day</th><th>Call</th><th>Avg feels</th><th>Coldest hour</th><th>Rain</th><th>Sun</th><th>Wind (max)</th><th>Waves</th><th>Water</th><th>Tides</th><th>Why</th></tr></thead><tbody>${rows}</tbody></table></div>`;
     return { header, table, html: header + table };
   }
   function renderHeader(res, winKey) { return render(res, winKey).header; }
@@ -1101,7 +1209,7 @@ if (typeof document !== "undefined") {
   const sel = document.getElementById("beachSel"), winSel = document.getElementById("winSel"),
         out = document.getElementById("out"), status = document.getElementById("status");
   let currentWin = [WIN_START, WIN_END], results = [], ripLevel = null, running = false, pending = false;
-  const CACHE = "beachForecast:v12:";
+  const CACHE = "beachForecast:v13:";
   const saveCache = choice => { try { localStorage.setItem(CACHE + choice, JSON.stringify({ts: Date.now(), rip: ripLevel, results})); } catch (_) {} };
   const loadCache = choice => {
     try { const c = JSON.parse(localStorage.getItem(CACHE + choice)); if (c && Date.now() - c.ts < 6 * 3600000) return c; } catch (_) {}
