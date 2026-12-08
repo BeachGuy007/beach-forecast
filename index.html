@@ -13,8 +13,8 @@
   >=80F, wind chill at <=50F and wind >3 mph, else air temperature). Sun % = 100 - cloud cover;
   rain = average of two source families (NWS and Open-Meteo). NWS hourly can force a NO-GO
   when rain is imminent. Tides use the same NOAA stations and minute offsets as the Python email.
-  Water quality links to the exact Florida Healthy Beaches sample site
-  (no client scrape — CORS blocks it). Crowd model stays in Python reports.
+  Water quality attempts to read the Florida Healthy Beaches page directly (falling back to
+  a link if CORS blocks client requests). Crowd model stays in Python reports.
  -->
 <style>
   :root{
@@ -163,7 +163,7 @@ const TIDE_STATIONS = {
 };
 const tideStationCache = new Map(); // stationId|begin|end -> predictions by date
 
-/* Florida Healthy Beaches sample sites (same mapping as Python). Links only — no CORS scrape. */
+/* Florida Healthy Beaches sample sites (same mapping as Python). */
 const BACTERIA_SITES = {
   "Nokomis Beach": {county:"sarasota", site:"NOKOMIS BEACH", slug:"nokomis-beach", match:"exact"},
   "Blind Pass Beach": {county:"sarasota", site:"BLIND PASS BEACH", slug:"blind-pass-beach", match:"exact"},
@@ -178,11 +178,49 @@ const BACTERIA_SITES = {
   "Bean Point (Anna Maria)": {county:"manatee", site:"CITY OF ANNA MARIA - GULF BLVD", slug:"city-of-anna-maria-gulf-blvd", match:"exact"},
   "Caspersen Beach": {county:"sarasota", site:"BROHARD PARK", slug:"brohard-park", match:"nearest"},
 };
+const wqCache = new Map(); // slug -> string | null
 function bacteriaUrl(mapping) {
   return `https://www.floridahealthybeaches.com/county/${mapping.county}/beach/${mapping.slug}`;
 }
 function bacteriaLabel(mapping) {
   return mapping.site.toLowerCase().replace(/\b\w/g, c => c.toUpperCase());
+}
+function parseWaterQualityHtml(html) {
+  if (!html || typeof html !== "string") return null;
+  try {
+    const doc = typeof DOMParser !== "undefined" ? new DOMParser().parseFromString(html, "text/html") : null;
+    const text = doc?.body?.innerText || doc?.body?.textContent || html.replace(/<[^>]+>/g, "\n");
+    const lines = text.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+    const idx = lines.findIndex(l => /^current water quality status$/i.test(l));
+    if (idx >= 0) {
+      const status = lines[idx + 1] || "";
+      const desc = lines[idx + 2] || "";
+      return [lines[idx], status, desc].filter(Boolean).join("\n");
+    }
+    const m = /Current Water Quality Status[\s\S]{0,300}/i.exec(text);
+    return m ? m[0].trim().split(/\r?\n/).map(s => s.trim()).filter(Boolean).slice(0, 3).join("\n") : null;
+  } catch (_) {
+    return null;
+  }
+}
+async function fetchWaterQualityReading(mapping) {
+  if (!mapping) return null;
+  if (wqCache.has(mapping.slug)) return wqCache.get(mapping.slug);
+  const url = bacteriaUrl(mapping);
+  const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 10000);
+  try {
+    const r = await fetch(url, {signal: ctl.signal});
+    if (!r.ok) { wqCache.set(mapping.slug, null); return null; }
+    const html = await r.text();
+    const reading = parseWaterQualityHtml(html);
+    wqCache.set(mapping.slug, reading);
+    return reading;
+  } catch (_) {
+    wqCache.set(mapping.slug, null);
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /* ----------------------------------------------------------------- helpers */
@@ -905,11 +943,11 @@ function closeCalls({avgFeels, feelsLow, wind, rain, sun}) {
 async function fetchBeachData(b, dates) {
   const om = await fetchOM(b);
   // HRRR+NBM share one Open-Meteo call; remaining sources stay parallel.
-  const [rainModels, rt, nwsRaw, hourly, cloudMap, marine, tides] = await Promise.all([
+  const [rainModels, rt, nwsRaw, hourly, cloudMap, marine, tides, waterQuality] = await Promise.all([
     fetchHrrrNbm(b), fetchRedTide(b), fetchNWS(b), fetchNWSHourly(b), fetchCloud(b), fetchMarine(b),
-    fetchTides(b, dates || nextDates(7))
+    fetchTides(b, dates || nextDates(7)), fetchWaterQualityReading(BACTERIA_SITES[b.name])
   ]);
-  return {om, hrrr: rainModels.hrrr, nbm: rainModels.nbm, rt, nwsRaw, hourly, cloudMap, marine, tides};
+  return {om, hrrr: rainModels.hrrr, nbm: rainModels.nbm, rt, nwsRaw, hourly, cloudMap, marine, tides, waterQuality};
 }
 function computeRows(b, data, dates, win) {
   const {om, hrrr, nbm, rt, nwsRaw, hourly, cloudMap, marine} = data;
@@ -958,6 +996,7 @@ function buildResult(b, data, dates, win) {
   for (const w of [win, ...WINDOWS.filter(x => key(x) !== key(win))]) byWindow[key(w)] = computeRows(b, data, dates, w);
   const almanac = buildAlmanac(data.om, dates, b.lat, b.lon);
   return {beach: b, rows: byWindow[key(win)], byWindow, rt: data.rt, almanac, tides: data.tides || null,
+    waterQuality: data.waterQuality ?? null,
     sources: {nws: !!data.nwsRaw, om: !!data.om, hrrr: !!(data.hrrr && Object.keys(data.hrrr).length),
               nbm: !!(data.nbm && Object.keys(data.nbm).length), redtide: data.rt.status !== "unavailable",
               marine: !!(data.marine && Object.keys(data.marine).length),
@@ -1207,15 +1246,18 @@ if (typeof document !== "undefined") {
     const mapping = BACTERIA_SITES[b.name];
     let wqTxt = "Water quality: unavailable";
     if (mapping) {
-      const href = bacteriaUrl(mapping);
       const label = bacteriaLabel(mapping);
       const nearest = mapping.match === "nearest" ? ` <span class="small">(nearest)</span>` : "";
-      wqTxt = `Water quality: <a href="${href}" target="_blank" rel="noopener">${esc(label)}</a>${nearest}`;
+      const reading = res.waterQuality || wqCache.get(mapping.slug);
+      if (reading) {
+        wqTxt = `Water quality (${esc(label)}${nearest}): <span style="white-space:pre-line">${esc(reading)}</span>`;
+      } else {
+        wqTxt = `Water quality (${esc(label)}${nearest}): unavailable (blocked by browser/CORS)`;
+      }
     }
     const sourceWarn = [!src.nws && "NWS unavailable", !src.om && "Open-Meteo unavailable", !src.redtide && "Red tide unavailable", !src.tides && "Tides unavailable"].filter(Boolean);
     const warn = (sourceWarn.length ? `<p class="err">Source status: ${sourceWarn.join("; ")}.</p>` : "");
     const tideByDate = res.tides?.byDate || null;
-    const tideStation = res.tides?.stationName || "";
     const rows = (res.byWindow[winKey] || res.rows).map(r => {
       const win = `${hourLabel(r.hours[0])}–${hourLabel(r.winEnd)}`;
       const coldCls = r.u.feelsLow != null && r.u.feelsLow < GO_FEELS_LOW_MIN ? "bad" : "";
@@ -1235,6 +1277,7 @@ if (typeof document !== "undefined") {
       return `<tr>
         <td>${esc(dayLabel(r.date))}<span class="small">${win}</span></td>
         <td class="call ${cls(r.label)}">${r.label}</td>
+        <td class="why">${esc(r.why)}${closeNote}</td>
         <td class="${avgCls}">${f(r.u.feelsAvg, "°")}<details data-k="${esc(b.name)}|${r.date}|${winKey}"><summary>hourly</summary>${hourlyGrid(r)}</details></td>
         <td class="${coldCls}">${f(r.u.feelsLow, "°")}<span class="small">${r.coldH == null ? "" : "at " + hourLabel(r.coldH)}</span></td>
         <td class="${rainCls}">${f(r.rain, "%")}<span class="small">NWS ${f(r.n?.rain, "%")} · OM ${f(r.o?.rain, "%")}${rainExtra}${rainSpread}</span>${rainMore ? `<span class="small">${rainMore}</span>` : ""}</td>
@@ -1242,14 +1285,12 @@ if (typeof document !== "undefined") {
         <td class="${windCls}">${f(r.u.wind, " mph")}<span class="small">NWS ${f(r.n?.wind)} · OM ${f(r.o?.wind)}</span>${windDir}</td>
         <td>${f(r.waveFt, " ft")}</td>
         <td>${f(r.waterF, "°")}</td>
-        <td class="why" style="text-align:left;font-size:12px">${esc(tideTxt)}</td>
-        <td class="why">${esc(r.why)}${closeNote}</td></tr>`;
+        <td class="why" style="text-align:left;font-size:12px">${esc(tideTxt)}</td></tr>`;
     }).join("");
     const header = `<h2>${esc(b.name)}</h2>
       <p class="meta">Red tide (FWC, 15 mi, 8 days): ${esc(rtTxt)} · ${wqTxt} · <a href="${b.link}" target="_blank" rel="noopener">VisitBeaches report</a></p>
-      ${tideStation ? `<p class="meta">🌊 Tides (NOAA ${esc(tideStation)}; station times shifted to the beach)</p>` : `<p class="meta">🌊 Tides: unavailable</p>`}
       ${warn}`;
-    const table = `<div class="wrap"><table><thead><tr><th>Day</th><th>Call</th><th>Avg feels</th><th>Coldest hour</th><th>Rain</th><th>Sun</th><th>Wind (max)</th><th>Waves</th><th>Water</th><th>Tides</th><th>Why</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+    const table = `<div class="wrap"><table><thead><tr><th>Day</th><th>Call</th><th>Why</th><th>Avg feels</th><th>Coldest hour</th><th>Rain</th><th>Sun</th><th>Wind (max)</th><th>Waves</th><th>Water</th><th>Tides</th></tr></thead><tbody>${rows}</tbody></table></div>`;
     return { header, table, html: header + table };
   }
   function renderHeader(res, winKey) { return render(res, winKey).header; }
