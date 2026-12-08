@@ -23,7 +23,8 @@ function loadApp() {
     fetch: async () => { throw new Error("unexpected fetch in unit test"); },
   });
   vm.runInContext(`${script}\n;globalThis.__test = {
-    windowHours, resolve, modelWindowRain, fetchOmModelRain, fetchRipFromSrf, ripFromSrfText, decide,
+    windowHours, resolve, modelWindowRain, fetchOmModelRain, fetchHrrrNbm, fetchRipFromSrf, ripFromSrfText, decide,
+    mergeHourly, blend, BLEND_NWS_TEMP, BLEND_NWS_SKY, BLEND_NWS_SKY_LONG, BLEND_NWS_WIND,
     setGetJson(fn) { getJson = fn; },
     setWindow(start, end) { WIN_START = start; WIN_END = end; },
   };`, context);
@@ -80,9 +81,9 @@ test("missing coldest-hour is treated as UNKNOWN", () => {
 });
 
 test("no hourMatcher is applied at fetch time (hourly data is kept)", () => {
-  // After the fix, fetchHRRR/fetchNBM are called without a matcher and store hourly maps.
+  // HRRR/NBM are stored as hourly maps and aggregated per window; they share one OM request.
   assert.doesNotMatch(script, /const hourMatcher = \(date, h\) => windowHours/);
-  assert.match(script, /fetchHRRR\(b\), fetchNBM\(b\)/);
+  assert.match(script, /fetchHrrrNbm\(b\)/);
   assert.match(script, /modelWindowRain\(hrrr, date, hours\)/);
 });
 
@@ -101,4 +102,36 @@ test("rip current: only the first (current-period) risk in each zone block count
   assert.equal(app.ripFromSrfText("FLZ162\nRip Current Risk*...Extreme.\n$$"), "High");
   assert.equal(app.ripFromSrfText("FLZ999\nRip Current Risk*...High.\n$$"), null);   // not a beach zone
   assert.equal(app.ripFromSrfText(""), null);
+});
+
+
+test("mergeHourly requires an explicit weight (no silent temp-weight default)", () => {
+  const app = loadApp();
+  assert.throws(() => app.mergeHourly({ 7: 40 }, { 7: 60 }), /weight required/);
+  assert.throws(() => app.blend(40, 60), /weight required/);
+});
+
+test("sky hourly merge uses BLEND_NWS_SKY, not the temp weight", () => {
+  const app = loadApp();
+  // NWS sky 20% cloud, OM 80% cloud at hour 7
+  const n = { 7: 20, 10: 30 };
+  const o = { 7: 80, 10: 70 };
+  const sky = app.mergeHourly(n, o, app.BLEND_NWS_SKY);
+  const tempW = app.mergeHourly(n, o, app.BLEND_NWS_TEMP);
+  // 0.85*20 + 0.15*80 = 17+12 = 29; temp weight 0.70 → 0.70*20+0.30*80 = 14+24 = 38
+  assert.equal(sky[7], 29);
+  assert.equal(tempW[7], 38);
+  assert.notEqual(sky[7], tempW[7]);
+  // long-lead sky weight is even heavier on NWS
+  const skyLong = app.mergeHourly(n, o, app.BLEND_NWS_SKY_LONG);
+  assert.equal(skyLong[7], Math.round(0.95 * 20 + 0.05 * 80)); // 19
+});
+
+test("mergeHourly normalizes string/number hour keys", () => {
+  const app = loadApp();
+  const n = { "7": 10, 8: 20 };   // mixed key types
+  const o = { 7: 90, "8": 80 };
+  const m = app.mergeHourly(n, o, 0.5);
+  assert.equal(m[7], 50);
+  assert.equal(m[8], 50);
 });
