@@ -889,7 +889,8 @@ function computeRows(b, data, dates, win) {
     for (const [h, v] of Object.entries(u.feelsHourly)) if (v < coldV) { coldV = v; coldH = +h; }
     const call = passed ? {label: "PASSED", why: "window has ended"} : d;
     const wdir = avgDir([...(n?.dirs || []), ...(o?.dirs || [])]);
-    const ch = mergeHourly(n?.skyH, o?.cloudH), h0 = hours[0], h1 = hours[hours.length - 1];
+    const wSkyTrend = dOut >= 4 ? BLEND_NWS_SKY_LONG : BLEND_NWS_SKY;
+    const ch = mergeHourly(n?.skyH, o?.cloudH, wSkyTrend), h0 = hours[0], h1 = hours[hours.length - 1];
     const cloudTrend = hours.length > 1 && ch[h0] != null && ch[h1] != null
       ? {a: Math.max(0, 100 - Math.round(ch[h0])), b: Math.max(0, 100 - Math.round(ch[h1])), h0, h1} : null;
     const mar = marineWindow(marine?.[date], hours);
