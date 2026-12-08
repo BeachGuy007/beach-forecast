@@ -818,12 +818,11 @@ function resolve(n, o, dOut, extras = {}) {
     feelsHourly[h] = Math.round(feelsLikeF(tempH[h], rhH[h] ?? null, windH[h] ?? null));
   }
   const fvals = Object.values(feelsHourly);
-  const tvals = Object.values(tempH);
   const feelsLow = fvals.length ? Math.min(...fvals) : rnd(blend(n.feelsLow, o.feelsLow, wTemp));
   const feelsAvg = fvals.length ? Math.round(avg(fvals)) : rnd(blend(n.feelsAvg, o.feelsAvg, wTemp));
-  const peak = tvals.length ? Math.max(...tvals) : feelsAvg;
-  const low = tvals.length ? Math.min(...tvals) : feelsLow;
-  return {feelsAvg, feelsLow, peak, low, wind: rnd(blend(n.wind, o.wind, wWind)), rain, rainSpread, sky, feelsHourly};
+  // Feels peak = warmest feels hour in the window (decision and UI use feels only).
+  const feelsPeak = fvals.length ? Math.max(...fvals) : feelsAvg;
+  return {feelsAvg, feelsLow, feelsPeak, wind: rnd(blend(n.wind, o.wind, wWind)), rain, rainSpread, sky, feelsHourly};
 }
 
 /* --------------------------------------------------------------- decision */
@@ -940,18 +939,20 @@ if (typeof document !== "undefined") {
   }
   function dayStrip(rows, winKey) {
     if (!rows || !rows.length) return "";
+    // Cards show feels avg / coldest feels (same numbers as the table, chart, and GO/NO-GO).
     const cards = rows.map(r => {
-      const high = r.u?.peak ?? r.u?.feelsAvg;
-      const low  = r.u?.low  ?? r.u?.feelsLow;
+      const feelsAvg = r.u?.feelsAvg;
+      const feelsLow = r.u?.feelsLow;
       return `<div class="daycard">
         <div class="dlabel">${esc(dayLabel(r.date))}</div>
         <div class="icon">${dayIcon(r)}</div>
-        <div class="temps"><span>${high != null ? high + "°" : "—"}</span> / <span>${low != null ? low + "°" : "—"}</span></div>
+        <div class="temps"><span>${feelsAvg != null ? feelsAvg + "°" : "—"}</span> / <span>${feelsLow != null ? feelsLow + "°" : "—"}</span></div>
+        <div class="meta" style="margin-top:1px">feels avg / coldest</div>
         <div class="calltag ${cls(r.label)}">${r.label}</div>
         <div class="meta">💦${f(r.rain, "%")} <span class="sunicon">☀</span>${f(r.sun, "%")}<br>≋${f(r.u?.wind)} mph</div>
       </div>`;
     }).join("");
-    return `<div class="daystrip-title">📅 ${winLabel(winKey.split("-").map(Number))} window — overview</div>
+    return `<div class="daystrip-title">📅 ${winLabel(winKey.split("-").map(Number))} window — overview <span style="font-weight:400;color:var(--muted)">(feels avg / coldest)</span></div>
       <div class="daystrip">${cards}</div>`;
   }
   function dayChart(rows, winKey, beachName = "") {
@@ -964,8 +965,8 @@ if (typeof document !== "undefined") {
     const xs = rows.map((_, i) => padL + (n === 1 ? chartW / 2 : i * chartW / (n - 1)));
     const labels = rows.map(r => dayLabel(r.date).split(" "));
 
-    const highs = rows.map(r => r.u?.peak ?? r.u?.feelsAvg);
-    const lows  = rows.map(r => r.u?.low  ?? r.u?.feelsLow);
+    const highs = rows.map(r => r.u?.feelsPeak ?? r.u?.feelsAvg);
+    const lows  = rows.map(r => r.u?.feelsLow);
     const feels = rows.map(r => r.u?.feelsAvg);
     const rains = rows.map(r => r.rain);
     const clouds = rows.map(r => r.sun == null ? null : Math.max(0, 100 - r.sun));
@@ -1054,7 +1055,7 @@ if (typeof document !== "undefined") {
     const tTicks = [];
     for (let v = tLo; v <= tHi; v += 5) tTicks.push(v);
     const yT = scaleY(y1, panelH, tLo, tHi);
-    svg += panelFrame(y1, panelH, "Temperature / Feels-like", "°F", tTicks, yT);
+    svg += panelFrame(y1, panelH, "Feels-like (°F)", "°F", tTicks, yT);
     svg += poly(highs, yT, "#d62728", {marker: "circle"});
     svg += poly(lows, yT, "#0072ce", {marker: "circle"});
     svg += poly(feels, yT, "#7e22ce", {marker: "square"});
@@ -1065,8 +1066,8 @@ if (typeof document !== "undefined") {
       svg += `<text x="${xs[i].toFixed(1)}" y="${badgeY.toFixed(1)}" text-anchor="middle" font-size="11.5" font-weight="700" fill="${badge.col}">${badge.ch}</text>`;
     });
     svg += legendBox([
-      {label: `High (°F)`, color: "#d62728", marker: "circle"},
-      {label: `Low (°F)`, color: "#0072ce", marker: "circle"},
+      {label: "Feels high", color: "#d62728", marker: "circle"},
+      {label: "Feels low (coldest)", color: "#0072ce", marker: "circle"},
       {label: "Feels avg", color: "#7e22ce", marker: "square"},
       {label: `Feels NO-GO (${GO_AVG_FEELS_MIN}°)`, color: "#ea580c", dash: "7 4"}
     ]);
