@@ -1246,13 +1246,14 @@ if (typeof document !== "undefined") {
     const mapping = BACTERIA_SITES[b.name];
     let wqTxt = "Water quality: unavailable";
     if (mapping) {
+      const href = bacteriaUrl(mapping);
       const label = bacteriaLabel(mapping);
       const nearest = mapping.match === "nearest" ? ` <span class="small">(nearest)</span>` : "";
       const reading = res.waterQuality || wqCache.get(mapping.slug);
       if (reading) {
         wqTxt = `Water quality (${esc(label)}${nearest}): <span style="white-space:pre-line">${esc(reading)}</span>`;
       } else {
-        wqTxt = `Water quality (${esc(label)}${nearest}): unavailable (blocked by browser/CORS)`;
+        wqTxt = `Water quality: <a href="${href}" target="_blank" rel="noopener">${esc(label)}</a>${nearest}`;
       }
     }
     const sourceWarn = [!src.nws && "NWS unavailable", !src.om && "Open-Meteo unavailable", !src.redtide && "Red tide unavailable", !src.tides && "Tides unavailable"].filter(Boolean);
