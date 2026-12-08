@@ -123,7 +123,7 @@ const BLEND_NWS_SKY = 0.85, BLEND_NWS_SKY_LONG = 0.95;
 const BLEND_NWS_WIND = 0.45;
 const BLEND_NWS = BLEND_NWS_TEMP;              // legacy alias
 const BATCH_SIZE = 2;                       // keep browser fetches bounded for All beaches
-let GO_AVG_FEELS_MIN = 74, GO_FEELS_LOW_MIN = 72, GO_WIND_NOGO = 15, GO_RAIN_NOGO = 45, GO_SUN_MIN = 50;
+const GO_AVG_FEELS_MIN = 74, GO_FEELS_LOW_MIN = 72, GO_WIND_NOGO = 15, GO_RAIN_NOGO = 45, GO_SUN_MIN = 50;
 const PRIMARY = "Siesta Key";
 const pointCache = new Map();               // key -> Promise of the NWS /points reply
 try {
@@ -557,17 +557,53 @@ function buildAlmanac(om, dates, lat, lon) {
 }
 async function fetchOmModelRain(b, model, days = 2) {
   // Preserve hourly PoP so each window can aggregate independently.
+  // model may be a single name or a comma-separated list; multi-model responses
+  // use precipitation_probability_<model> column names.
+  const models = String(model).split(",").map(s => s.trim()).filter(Boolean);
   const u = "https://api.open-meteo.com/v1/gfs?latitude=" + b.lat + "&longitude=" + b.lon +
-    "&hourly=precipitation_probability&models=" + model + "&timezone=America%2FNew_York&forecast_days=" + days;
+    "&hourly=precipitation_probability&models=" + models.join(",") +
+    "&timezone=America%2FNew_York&forecast_days=" + days;
   const d = await getJson(u, 1), out = {};
-  const t = d?.hourly?.time, p = d?.hourly?.precipitation_probability;
-  if (!t || !p || t.length !== p.length) return out;
-  t.forEach((ts, i) => {
-    if (p[i] == null) return;
-    const [date, hh] = ts.split("T"), hour = +hh.slice(0, 2);
-    (out[date] ??= {})[hour] = p[i];
+  const t = d?.hourly?.time;
+  if (!t) return out;
+  // Single-model responses may use the bare key; multi-model always suffixes.
+  const cols = models.map(m => {
+    const key = models.length === 1
+      ? (d.hourly["precipitation_probability_" + m] ?? d.hourly.precipitation_probability)
+      : d.hourly["precipitation_probability_" + m];
+    return Array.isArray(key) ? key : null;
   });
-  return out;
+  if (models.length === 1) {
+    const p = cols[0];
+    if (!p || t.length !== p.length) return out;
+    t.forEach((ts, i) => {
+      if (p[i] == null) return;
+      const [date, hh] = ts.split("T"), hour = +hh.slice(0, 2);
+      (out[date] ??= {})[hour] = p[i];
+    });
+    return out;
+  }
+  // Multi-model: return {model: {date: {hour: pop}}} so callers can split.
+  const byModel = {};
+  models.forEach((m, mi) => {
+    const p = cols[mi], slot = (byModel[m] = {});
+    if (!p || t.length !== p.length) return;
+    t.forEach((ts, i) => {
+      if (p[i] == null) return;
+      const [date, hh] = ts.split("T"), hour = +hh.slice(0, 2);
+      (slot[date] ??= {})[hour] = p[i];
+    });
+  });
+  return byModel;
+}
+// One request for both short-range models (was two separate OM calls).
+async function fetchHrrrNbm(b) {
+  const both = await fetchOmModelRain(b, "gfs_hrrr,ncep_nbm_conus", 3);
+  if (both && (both.gfs_hrrr || both.ncep_nbm_conus)) {
+    return {hrrr: both.gfs_hrrr || {}, nbm: both.ncep_nbm_conus || {}};
+  }
+  // Fallback shape if API returned a flat single-model map (shouldn't happen).
+  return {hrrr: both || {}, nbm: {}};
 }
 const fetchHRRR = b => fetchOmModelRain(b, "gfs_hrrr", 2);
 const fetchNBM = b => fetchOmModelRain(b, "ncep_nbm_conus", 3);
@@ -784,14 +820,24 @@ function omDay(om, date, hours, cloudMap = {}) {
 
 /* --------------------------------------------------------------- blending */
 const rnd = x => x == null ? null : Math.round(x);
-function blend(a, b, w = BLEND_NWS) {
+function blend(a, b, w) {
+  // Weight is required (no default): callers must pass the field-specific NWS weight
+  // (BLEND_NWS_TEMP / _SKY / _WIND or their _LONG variants). Omitting it used to
+  // silently fall back to the temp weight and mis-blend sky/wind.
+  if (w == null || !isFinite(w)) throw new Error("blend: weight required");
   if (a != null && b != null) return a * w + b * (1 - w);
   return a != null ? a : b;
 }
-function mergeHourly(n, o, w = BLEND_NWS) {
+function mergeHourly(n, o, w) {
+  if (w == null || !isFinite(w)) throw new Error("mergeHourly: weight required");
   const out = {};
-  for (const h of [...new Set([...Object.keys(n || {}), ...Object.keys(o || {})])].sort((x, y) => x - y)) {
-    const a = n?.[h], b = o?.[h];
+  // Normalize hour keys to numbers so number/string key mixes never miss a slot.
+  const keys = new Set();
+  for (const k of Object.keys(n || {})) { const h = +k; if (!isNaN(h)) keys.add(h); }
+  for (const k of Object.keys(o || {})) { const h = +k; if (!isNaN(h)) keys.add(h); }
+  for (const h of [...keys].sort((a, b) => a - b)) {
+    const a = n?.[h] ?? n?.[String(h)];
+    const b = o?.[h] ?? o?.[String(h)];
     out[h] = (a != null && b != null) ? Math.round(a * w + b * (1 - w)) : (a != null ? a : b);
   }
   return out;
@@ -858,11 +904,12 @@ function closeCalls({avgFeels, feelsLow, wind, rain, sun}) {
 /* ----------------------------------------------------------- beach pipeline */
 async function fetchBeachData(b, dates) {
   const om = await fetchOM(b);
-  const [hrrr, nbm, rt, nwsRaw, hourly, cloudMap, marine, tides] = await Promise.all([
-    fetchHRRR(b), fetchNBM(b), fetchRedTide(b), fetchNWS(b), fetchNWSHourly(b), fetchCloud(b), fetchMarine(b),
+  // HRRR+NBM share one Open-Meteo call; remaining sources stay parallel.
+  const [rainModels, rt, nwsRaw, hourly, cloudMap, marine, tides] = await Promise.all([
+    fetchHrrrNbm(b), fetchRedTide(b), fetchNWS(b), fetchNWSHourly(b), fetchCloud(b), fetchMarine(b),
     fetchTides(b, dates || nextDates(7))
   ]);
-  return {om, hrrr, nbm, rt, nwsRaw, hourly, cloudMap, marine, tides};
+  return {om, hrrr: rainModels.hrrr, nbm: rainModels.nbm, rt, nwsRaw, hourly, cloudMap, marine, tides};
 }
 function computeRows(b, data, dates, win) {
   const {om, hrrr, nbm, rt, nwsRaw, hourly, cloudMap, marine} = data;
@@ -1182,7 +1229,7 @@ if (typeof document !== "undefined") {
         r.hourlyRain != null ? `Hrly ${r.hourlyRain}%` : null].filter(Boolean).map(s => " · " + s).join("");
       const rainMore = [r.thunder ? "⚡ thunder possible" : null, r.precipIn != null ? `≈${r.precipIn.toFixed(2)} in (OM)` : null].filter(Boolean).join(" · ");
       const closeNote = r.close?.length ? `<span class="small">close call: ${esc(r.close.join(", "))}</span>` : "";
-      const cloudTrend = r.cloudTrend ? `<span class="small">sun ${r.cloudTrend.a}%→${r.cloudTrend.b}% (${hourLabel(r.cloudTrend.h0)}→${hourLabel(r.cloudTrend.h1)})</span>` : "";
+      const cloudTrend = r.cloudTrend ? `<span class="small">ends ${r.cloudTrend.a}% / ${r.cloudTrend.b}% (${hourLabel(r.cloudTrend.h0)}–${hourLabel(r.cloudTrend.h1)})</span>` : "";
       const windDir = r.windDir == null ? "" : `<span class="small">from ${compass(r.windDir)} · ${r.windTag}</span>`;
       const tideTxt = tideLineForDay(tideByDate?.[r.date]);
       return `<tr>
@@ -1191,7 +1238,7 @@ if (typeof document !== "undefined") {
         <td class="${avgCls}">${f(r.u.feelsAvg, "°")}<details data-k="${esc(b.name)}|${r.date}|${winKey}"><summary>hourly</summary>${hourlyGrid(r)}</details></td>
         <td class="${coldCls}">${f(r.u.feelsLow, "°")}<span class="small">${r.coldH == null ? "" : "at " + hourLabel(r.coldH)}</span></td>
         <td class="${rainCls}">${f(r.rain, "%")}<span class="small">NWS ${f(r.n?.rain, "%")} · OM ${f(r.o?.rain, "%")}${rainExtra}${rainSpread}</span>${rainMore ? `<span class="small">${rainMore}</span>` : ""}</td>
-        <td class="${sunCls}">${f(r.sun, "%")}<span class="small">NWS ${r.n?.sky == null ? "—" : 100 - r.n.sky + "%"} · OM ${f(r.o?.sun, "%")}</span>${cloudTrend}</td>
+        <td class="${sunCls}">${f(r.sun, "%")}<span class="small">NWS ${r.n?.sky == null ? "—" : Math.max(0, 100 - Math.round(r.n.sky)) + "%"} · OM ${f(r.o?.sun, "%")}</span>${cloudTrend}</td>
         <td class="${windCls}">${f(r.u.wind, " mph")}<span class="small">NWS ${f(r.n?.wind)} · OM ${f(r.o?.wind)}</span>${windDir}</td>
         <td>${f(r.waveFt, " ft")}</td>
         <td>${f(r.waterF, "°")}</td>

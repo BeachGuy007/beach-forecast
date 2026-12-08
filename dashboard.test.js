@@ -13,7 +13,9 @@ const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
 
 const EXPORTS = `;globalThis.T = {decide, closeCalls, resolve, modelWindowRain, windTag,
   avgDir, windowHours, nextDates, computeRows, thunderInWindow, smoothedPeak, nwsWindowPop, WINDOWS,
-  fetchNWSPoints, fetchOmModelRain, moonPhaseLabel, getMoonPhase};`;
+  fetchNWSPoints, fetchOmModelRain, fetchHrrrNbm, mergeHourly, blend,
+  BLEND_NWS_TEMP, BLEND_NWS_SKY, BLEND_NWS_SKY_LONG, BLEND_NWS_WIND,
+  moonPhaseLabel, getMoonPhase};`;
 
 function load(extra = {}) {
   const ctx = vm.createContext({ location: { search: "" }, console, setTimeout, clearTimeout, setInterval: () => 0,
