@@ -1197,7 +1197,7 @@ if (typeof document !== "undefined") {
 
     // Panel 1: Temperature / Feels-like
     const y1 = padT + titleGap + 8;
-    const tVals = [...highs, ...lows, ...feels, GO_AVG_FEELS_MIN].filter(v => v != null);
+    const tVals = [...highs, ...lows, ...feels, GO_AVG_FEELS_MIN, GO_FEELS_LOW_MIN].filter(v => v != null);
     const tLo = Math.min(60, Math.floor((Math.min(...tVals) - 2) / 5) * 5);
     const tHi = Math.max(90, Math.ceil((Math.max(...tVals) + 2) / 5) * 5);
     const tTicks = [];
@@ -1358,7 +1358,7 @@ if (typeof document !== "undefined") {
       ? "bold purple = feels like · thin red dash = air temp"
       : "bold purple = feels like (= air temp in mild 50–80°F range)";
 
-    const tVals = [...temps, ...feels].filter(v => v != null);
+    const tVals = [...temps, ...feels, GO_AVG_FEELS_MIN, GO_FEELS_LOW_MIN].filter(v => v != null);
     const tLo = tVals.length ? Math.floor(Math.min(...tVals) / 5) * 5 - 5 : 50;
     const tHi = tVals.length ? Math.ceil(Math.max(...tVals) / 5) * 5 + 5 : 90;
     const wVals = winds.filter(v => v != null);
