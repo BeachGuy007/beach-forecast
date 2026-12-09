@@ -1355,8 +1355,8 @@ if (typeof document !== "undefined") {
     const paired = pts.filter(p => p.temp != null && p.feels != null);
     const feelsDiffers = paired.some(p => p.temp !== p.feels);
     const feelsNote = feelsDiffers
-      ? "solid red = air temp · dashed purple = feels-like"
-      : "feels-like = air temp (mild range: NWS uses neither heat index nor wind chill between 50–80°F)";
+      ? "bold purple = feels-like (primary) · thin red dash = air temp"
+      : "bold purple = feels-like (= air temp in mild 50–80°F range)";
 
     const tVals = [...temps, ...feels].filter(v => v != null);
     const tLo = tVals.length ? Math.floor(Math.min(...tVals) / 5) * 5 - 5 : 50;
@@ -1366,51 +1366,58 @@ if (typeof document !== "undefined") {
     const pVals = precipIn.filter(v => v != null && v > 0);
     const pHi = Math.max(0.1, pVals.length ? Math.ceil(Math.max(...pVals) * 20) / 20 : 0.2);
 
-    // Order: Temp → RH/Sky/PoP → Precip → Wind (bottom)
-    const y1 = padT, y2 = y1 + panelH + gap, y3 = y2 + panelH + gap, y4 = y3 + panelH + gap;
-    const yT = yScale(y1, panelH, tLo, tHi);
-    const yP = yScale(y2, panelH, 0, 100);
-    const yQ = yScale(y3, panelH, 0, pHi);
-    const yW = yScale(y4, panelH, 0, wHi);
+    // Taller panels for the two primary metrics (feels, sky); rain/wind stay compact
+    const hPri = panelH + 18, hSec = panelH - 6;
+    // Order: Feels (primary) → Sky/PoP (primary) → Precip → Wind (bottom)
+    const y1 = padT, y2 = y1 + hPri + gap, y3 = y2 + hPri + gap, y4 = y3 + hSec + gap;
+    const yT = yScale(y1, hPri, tLo, tHi);
+    const yP = yScale(y2, hPri, 0, 100);
+    const yQ = yScale(y3, hSec, 0, pHi);
+    const yW = yScale(y4, hSec, 0, wHi);
 
     let svg = `<text x="${W / 2}" y="16" text-anchor="middle" font-size="15" font-weight="700" fill="#0f172a">${esc(heading)}</text>`;
     svg += `<text x="${W / 2}" y="30" text-anchor="middle" font-size="11" fill="#6b7280">yellow band = selected window · ${esc(feelsNote)}</text>`;
 
-    // Panel 1: Temperature + Feels-like
-    svg += panel(y1, panelH, "Temperature & Feels-like (°F)", "°F", ticks(tLo, tHi, 10), yT);
-    svg += poly(temps, yT, "#dc2626", {sw: 2.4, r: 3.2});
+    // Panel 1: Feels-like (primary) + air temp (secondary)
+    svg += panel(y1, hPri, "Feels-like (°F) — primary", "°F", ticks(tLo, tHi, 10), yT);
+    // Air temp first (underneath): thin dashed red
     if (feelsDiffers) {
-      svg += poly(feels, yT, "#7c3aed", {sw: 2, r: 2.6, dash: "5 3"});
+      svg += poly(temps, yT, "#f87171", {sw: 1.6, r: 2.2, dash: "4 3"});
     }
+    // Feels-like on top: thick solid purple — always drawn (decision metric)
+    svg += poly(feels, yT, "#6d28d9", {sw: 3.2, r: 4});
     svg += hline(yT, GO_AVG_FEELS_MIN, "#ea580c");
-    svg += `<text x="${W - padR - 4}" y="${y1 + 14}" text-anchor="end" font-size="10.5" fill="#dc2626">Temp</text>`;
+    svg += `<text x="${W - padR - 4}" y="${y1 + 14}" text-anchor="end" font-size="11" font-weight="700" fill="#6d28d9">Feels</text>`;
     if (feelsDiffers) {
-      svg += `<text x="${W - padR - 4}" y="${y1 + 28}" text-anchor="end" font-size="10.5" fill="#7c3aed">Feels</text>`;
+      svg += `<text x="${W - padR - 4}" y="${y1 + 28}" text-anchor="end" font-size="10.5" fill="#f87171">Temp</text>`;
     } else {
-      svg += `<text x="${W - padR - 4}" y="${y1 + 28}" text-anchor="end" font-size="10.5" fill="#6b7280">= Feels</text>`;
+      svg += `<text x="${W - padR - 4}" y="${y1 + 28}" text-anchor="end" font-size="10.5" fill="#9ca3af">= Temp</text>`;
     }
 
-    // Panel 2: RH / Sky / PoP
-    svg += panel(y2, panelH, "RH · Sky cover · Chance of precip (%)", "%", [0, 25, 50, 75, 100], yP);
-    svg += poly(rhs, yP, "#059669", {sw: 1.8, r: 2.6});
-    svg += poly(skies, yP, "#6b7280", {sw: 1.8, r: 2.6, dash: "4 3"});
-    svg += poly(pops, yP, "#2563eb", {sw: 2, r: 2.8});
+    // Panel 2: Cloud cover (primary) + PoP (secondary)
+    svg += panel(y2, hPri, "Cloud cover (%) — primary · PoP", "%", [0, 25, 50, 75, 100], yP);
+    // PoP underneath: thinner blue
+    svg += poly(pops, yP, "#93c5fd", {sw: 1.8, r: 2.4});
+    // Sky cover on top: thick dark solid
+    svg += poly(skies, yP, "#374151", {sw: 3.2, r: 4});
     svg += hline(yP, GO_RAIN_NOGO, "#e05a47");
-    svg += `<text x="${W - padR - 4}" y="${y2 + 14}" text-anchor="end" font-size="10.5" fill="#059669">RH</text>`;
-    svg += `<text x="${W - padR - 4}" y="${y2 + 28}" text-anchor="end" font-size="10.5" fill="#6b7280">Sky</text>`;
-    svg += `<text x="${W - padR - 4}" y="${y2 + 42}" text-anchor="end" font-size="10.5" fill="#2563eb">PoP</text>`;
+    // Sun GO threshold as sky cover max (100 - GO_SUN_MIN)
+    svg += hline(yP, 100 - GO_SUN_MIN, "#ca8a04");
+    svg += `<text x="${W - padR - 4}" y="${y2 + 14}" text-anchor="end" font-size="11" font-weight="700" fill="#374151">Sky</text>`;
+    svg += `<text x="${W - padR - 4}" y="${y2 + 28}" text-anchor="end" font-size="10.5" fill="#60a5fa">PoP</text>`;
+    svg += `<text x="${padL + 6}" y="${y2 + 14}" font-size="9.5" fill="#ca8a04">sky NO-GO ≥${100 - GO_SUN_MIN}%</text>`;
 
     // Panel 3: QPF bars (inches)
-    svg += panel(y3, panelH, "Precip amount (in)", "in", [0, pHi / 2, pHi].map(v => Math.round(v * 100) / 100), yQ);
+    svg += panel(y3, hSec, "Precip amount (in)", "in", [0, pHi / 2, pHi].map(v => Math.round(v * 100) / 100), yQ);
     svg += bars(precipIn, yQ, "#22c55e");
 
     // Panel 4 (bottom): Surface Wind
-    svg += panel(y4, panelH, "Surface Wind (mph)", "mph", ticks(0, wHi, 5), yW);
+    svg += panel(y4, hSec, "Surface Wind (mph)", "mph", ticks(0, wHi, 5), yW);
     svg += poly(winds, yW, "#0284c7", {sw: 2.2, r: 3});
     svg += hline(yW, GO_WIND_NOGO, "#e05a47");
 
     // X axis labels
-    const xTickY = y4 + panelH + 4;
+    const xTickY = y4 + hSec + 4;
     pts.forEach((p, i) => {
       const x = xs[i].toFixed(1);
       const inWin = winSet.has(p.h);
