@@ -55,7 +55,9 @@
   a{color:var(--accent)}
   /* Multi-day visual strip */
   .daystrip{display:flex;flex-wrap:nowrap;gap:6px;margin:8px 0 10px;width:100%;box-sizing:border-box}
-  .daycard{flex:1 1 0;min-width:0;border:1px solid #ccc;border-radius:8px;padding:8px 4px;text-align:center;background:#fff;font-size:12px;line-height:1.25;color:#111}
+  .daycard{flex:1 1 0;min-width:0;border:1px solid #ccc;border-radius:8px;padding:8px 4px;text-align:center;background:#fff;font-size:12px;line-height:1.25;color:#111;cursor:pointer;transition:border-color .15s,box-shadow .15s}
+  .daycard:hover{border-color:#0047b3;box-shadow:0 0 0 1px #0047b3}
+  .daycard.selected{border-color:#0047b3;box-shadow:0 0 0 2px #0047b3;background:#f0f6ff}
   .daycard .dlabel{font-weight:700;margin-bottom:2px}
   .daycard .icon{font-size:20px;line-height:1.2;margin:2px 0}
   .daycard .temps span:first-child{color:#d32f2f;font-weight:700}
@@ -64,6 +66,11 @@
   .daycard .meta{font-size:10px;color:#5f6670}
   .daycard .sunicon{color:#f5b800}
   .daystrip-title{font-size:14px;font-weight:700;margin:8px 0 4px}
+  tr.day-row{cursor:pointer}
+  tr.day-row:hover td{background:#f0f6ff}
+  tr.day-row.selected td{background:#e8f0fe}
+  tr.day-row.selected td:first-child{box-shadow:inset 3px 0 0 #0047b3}
+  .nws-strip-wrap{margin:8px 0 14px}
   .chart-wrap{margin:8px 0 14px;background:#f8f9fa;border:1px solid #cfd4da;border-radius:8px;padding:12px 14px 10px;width:100%;box-sizing:border-box;color:#111}
   .chart-wrap svg{display:block;width:100%;height:auto}
   /* GOES satellite panel — left-aligned, natural size, no black bars */
@@ -1077,13 +1084,14 @@ if (typeof document !== "undefined") {
     if (r.sun != null && r.sun >= 40) return "⛅";
     return "☁️";
   }
-  function dayStrip(rows, winKey) {
+  function dayStrip(rows, winKey, selectedDate) {
     if (!rows || !rows.length) return "";
     // Cards show feels avg / coldest feels (same numbers as the table, chart, and GO/NO-GO).
     const cards = rows.map(r => {
       const feelsAvg = r.u?.feelsAvg;
       const feelsLow = r.u?.feelsLow;
-      return `<div class="daycard">
+      const sel = r.date === selectedDate ? " selected" : "";
+      return `<div class="daycard${sel}" data-date="${esc(r.date)}" role="button" tabindex="0" title="Show hourly strip for this day">
         <div class="dlabel">${esc(dayLabel(r.date))}</div>
         <div class="icon">${dayIcon(r)}</div>
         <div class="temps"><span>${feelsAvg != null ? feelsAvg + "°" : "—"}</span> / <span>${feelsLow != null ? feelsLow + "°" : "—"}</span></div>
@@ -1092,7 +1100,7 @@ if (typeof document !== "undefined") {
         <div class="meta">💦${f(r.rain, "%")} <span class="sunicon">☀</span>${f(r.sun, "%")}<br>≋${f(r.u?.wind)} mph</div>
       </div>`;
     }).join("");
-    return `<div class="daystrip-title">📅 ${winLabel(winKey.split("-").map(Number))} window — overview <span style="font-weight:400;color:var(--muted)">(feels avg / coldest)</span></div>
+    return `<div class="daystrip-title">📅 ${winLabel(winKey.split("-").map(Number))} window — overview <span style="font-weight:400;color:var(--muted)">(feels avg / coldest · click a day for hourly)</span></div>
       <div class="daystrip">${cards}</div>`;
   }
   function dayChart(rows, winKey, beachName = "") {
@@ -1270,14 +1278,16 @@ if (typeof document !== "undefined") {
     </div>`;
   }
 
-  /* Optional NWS-style multi-panel hourly strip using the same blended series as GO/NO-GO. */
+  /* NWS-style multi-panel hourly strip using the same blended series as GO/NO-GO. Always visible. */
   function nwsHourlyStrip(series, date, winHours, beachName = "") {
-    if (!series || series.length < 3) return "";
+    if (!series || series.length < 3) {
+      return `<div class="nws-strip-wrap"><div class="chart-wrap"><p class="meta" style="margin:0">No hourly series for this day.</p></div></div>`;
+    }
     // Prefer daylight-ish hours; fall back to whatever we have
     let pts = series.filter(p => p.h >= 5 && p.h <= 22);
     if (pts.length < 4) pts = series.slice();
     const n = pts.length;
-    const W = 920, padL = 52, padR = 18, padT = 36, gap = 14, panelH = 88;
+    const W = 920, padL = 52, padR = 18, padT = 40, gap = 14, panelH = 88;
     const chartW = W - padL - padR;
     const xs = pts.map((_, i) => padL + (n === 1 ? chartW / 2 : i * chartW / (n - 1)));
     const winSet = new Set(winHours || []);
@@ -1311,7 +1321,6 @@ if (typeof document !== "undefined") {
       }).join("");
     }
     function band(y0, h) {
-      // Highlight the decision window hours with a light vertical band
       const idx = pts.map((p, i) => winSet.has(p.h) ? i : -1).filter(i => i >= 0);
       if (!idx.length) return "";
       const x0 = xs[Math.min(...idx)] - (n > 1 ? chartW / (n - 1) / 2 : 8);
@@ -1342,6 +1351,13 @@ if (typeof document !== "undefined") {
     const skies = pts.map(p => p.sky), pops = pts.map(p => p.pop);
     const precipIn = pts.map(p => p.precipMm != null ? p.precipMm / 25.4 : null);
 
+    // NWS rule: feels == temp when 50 < T < 80 (no heat index / wind chill). Overlap is expected.
+    const paired = pts.filter(p => p.temp != null && p.feels != null);
+    const feelsDiffers = paired.some(p => p.temp !== p.feels);
+    const feelsNote = feelsDiffers
+      ? "solid red = air temp · dashed purple = feels-like"
+      : "feels-like = air temp (mild range: NWS uses neither heat index nor wind chill between 50–80°F)";
+
     const tVals = [...temps, ...feels].filter(v => v != null);
     const tLo = tVals.length ? Math.floor(Math.min(...tVals) / 5) * 5 - 5 : 50;
     const tHi = tVals.length ? Math.ceil(Math.max(...tVals) / 5) * 5 + 5 : 90;
@@ -1356,16 +1372,23 @@ if (typeof document !== "undefined") {
     const yP = yScale(y3, panelH, 0, 100);
     const yQ = yScale(y4, panelH, 0, pHi);
 
-    let svg = `<text x="${W / 2}" y="18" text-anchor="middle" font-size="15" font-weight="700" fill="#0f172a">${esc(heading)}</text>`;
-    svg += `<text x="${W / 2}" y="32" text-anchor="middle" font-size="11" fill="#6b7280">yellow band = selected window · same NWS/OM blend as the GO/NO-GO call</text>`;
+    let svg = `<text x="${W / 2}" y="16" text-anchor="middle" font-size="15" font-weight="700" fill="#0f172a">${esc(heading)}</text>`;
+    svg += `<text x="${W / 2}" y="30" text-anchor="middle" font-size="11" fill="#6b7280">yellow band = selected window · ${esc(feelsNote)}</text>`;
 
     // Panel 1: Temperature + Feels-like
     svg += panel(y1, panelH, "Temperature & Feels-like (°F)", "°F", ticks(tLo, tHi, 10), yT);
-    svg += poly(temps, yT, "#dc2626", {sw: 2.2, r: 3});
-    svg += poly(feels, yT, "#7c3aed", {sw: 2, r: 2.8, dash: "5 3"});
+    // Draw temp solid red first; feels dashed purple on top when it differs
+    svg += poly(temps, yT, "#dc2626", {sw: 2.4, r: 3.2});
+    if (feelsDiffers) {
+      svg += poly(feels, yT, "#7c3aed", {sw: 2, r: 2.6, dash: "5 3"});
+    }
     svg += hline(yT, GO_AVG_FEELS_MIN, "#ea580c");
     svg += `<text x="${W - padR - 4}" y="${y1 + 14}" text-anchor="end" font-size="10.5" fill="#dc2626">Temp</text>`;
-    svg += `<text x="${W - padR - 4}" y="${y1 + 28}" text-anchor="end" font-size="10.5" fill="#7c3aed">Feels</text>`;
+    if (feelsDiffers) {
+      svg += `<text x="${W - padR - 4}" y="${y1 + 28}" text-anchor="end" font-size="10.5" fill="#7c3aed">Feels</text>`;
+    } else {
+      svg += `<text x="${W - padR - 4}" y="${y1 + 28}" text-anchor="end" font-size="10.5" fill="#6b7280">= Feels</text>`;
+    }
 
     // Panel 2: Wind
     svg += panel(y2, panelH, "Surface Wind (mph)", "mph", ticks(0, wHi, 5), yW);
@@ -1396,14 +1419,13 @@ if (typeof document !== "undefined") {
     });
 
     const totalH = xTickY + 28;
-    return `<details class="nws-strip" style="margin:8px 0 14px">
-      <summary style="cursor:pointer;color:var(--accent);font-size:13px;font-weight:600">NWS-style hourly strip (blended) — ${esc(dayTxt)}</summary>
-      <div class="chart-wrap" style="margin-top:8px">
+    return `<div class="nws-strip-wrap" id="nwsHourlyStrip">
+      <div class="chart-wrap">
         <svg viewBox="0 0 ${W} ${totalH}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${esc(heading)}">
           ${svg}
         </svg>
       </div>
-    </details>`;
+    </div>`;
   }
 
   function almanacHtml(res) {
@@ -1419,18 +1441,20 @@ if (typeof document !== "undefined") {
         <td>${esc(a.moonrise)}</td><td>${esc(a.moonset)}</td></tr>`).join("")}
       </tbody></table>`;
   }
-  function overview(res) {
+  function overview(res, selectedDate) {
     const keys = Object.keys(res.byWindow);
     if (keys.length < 2) return "";
     const head = keys.map(k => `<th>${winLabel(k.split("-").map(Number))}</th>`).join("");
-    const body = res.byWindow[keys[0]].map((r0, i) =>
-      `<tr><td>${esc(dayLabel(r0.date))}</td>` + keys.map(k => {
+    const body = res.byWindow[keys[0]].map((r0, i) => {
+      const sel = r0.date === selectedDate ? " selected" : "";
+      return `<tr class="day-row${sel}" data-date="${esc(r0.date)}" title="Show hourly strip for this day"><td>${esc(dayLabel(r0.date))}</td>` + keys.map(k => {
         const r = res.byWindow[k][i];
         return `<td class="call ${cls(r.label)}" title="${esc(r.why)}">${r.label}</td>`;
-      }).join("") + "</tr>").join("");
+      }).join("") + "</tr>";
+    }).join("");
     return `<table class="ovt"><thead><tr><th>Day</th>${head}</tr></thead><tbody>${body}</tbody></table>`;
   }
-  function render(res, winKey) {
+  function render(res, winKey, selectedDate) {
     const b = res.beach, rt = res.rt, src = res.sources;
     const rtTxt = rt.status === "detected" ? `${rt.severity} (${Math.round(rt.count).toLocaleString()} cells/L)` : rt.status;
     const mapping = BACTERIA_SITES[b.name];
@@ -1465,7 +1489,8 @@ if (typeof document !== "undefined") {
       const cloudTrend = r.cloudTrend ? `<span class="small">ends ${r.cloudTrend.a}% / ${r.cloudTrend.b}% (${hourLabel(r.cloudTrend.h0)}–${hourLabel(r.cloudTrend.h1)})</span>` : "";
       const windDir = r.windDir == null ? "" : `<span class="small">from ${compass(r.windDir)} · ${r.windTag}</span>`;
       const tideTxt = tideLineForDay(tideByDate?.[r.date]);
-      return `<tr>
+      const rowSel = r.date === selectedDate ? " selected" : "";
+      return `<tr class="day-row${rowSel}" data-date="${esc(r.date)}" title="Show hourly strip for this day">
         <td>${esc(dayLabel(r.date))}<span class="small">${win}</span></td>
         <td class="call ${cls(r.label)}">${r.label}</td>
         <td class="why">${esc(r.why)}${closeNote}</td>
@@ -1490,6 +1515,7 @@ if (typeof document !== "undefined") {
   const sel = document.getElementById("beachSel"), winSel = document.getElementById("winSel"),
         out = document.getElementById("out"), status = document.getElementById("status");
   let currentWin = [WIN_START, WIN_END], results = [], ripLevel = null, running = false, pending = false;
+  let selectedHourlyDate = null;   // which day the NWS-style strip shows
   const CACHE = "beachForecast:v14:";
   const saveCache = choice => { try { localStorage.setItem(CACHE + choice, JSON.stringify({ts: Date.now(), rip: ripLevel, results})); } catch (_) {} };
   const loadCache = choice => {
@@ -1503,56 +1529,76 @@ if (typeof document !== "undefined") {
       ? `<p class="rip">⚠ Rip current today: High</p>`
       : `<p class="meta">Rip current today: ${esc(lvl)}</p>`;
   }
+  function pickHourlyRow(stripRows) {
+    if (!stripRows?.length) return null;
+    if (selectedHourlyDate) {
+      const hit = stripRows.find(r => r.date === selectedHourlyDate && r.hourlySeries?.length);
+      if (hit) return hit;
+    }
+    // Default: today, else first day with series
+    return stripRows.find(r => daysOut(r.date) === 0 && r.hourlySeries?.length) ||
+           stripRows.find(r => r.hourlySeries?.length) || null;
+  }
+  function bindDayClicks() {
+    document.querySelectorAll("[data-date]").forEach(el => {
+      el.addEventListener("click", e => {
+        // Don't steal clicks from nested links / details summaries
+        if (e.target.closest("a, summary, details, button, select")) return;
+        const d = el.getAttribute("data-date");
+        if (!d || d === selectedHourlyDate) return;
+        selectedHourlyDate = d;
+        renderAll();
+        const strip = document.getElementById("nwsHourlyStrip");
+        if (strip) strip.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      });
+    });
+  }
   function renderAll() {
     const openKeys = new Set([...document.querySelectorAll("details[open]")].map(d => d.dataset.k));
     const key = currentWin.join("-");
-    // Summary + day-strip + charts at top (before GOES): selected beach, or Primary when showing All
+    // Summary + day-strip + hourly strip at top (before GOES): selected beach, or Primary when showing All
     const choice = sel.value;
-    const res = choice === "ALL"
+    const res = (choice === "ALL" || choice === "__all")
       ? (results.find(r => r.beach.name === PRIMARY) || results[0])
       : results[0];
+    const stripRows = res ? (res.byWindow[key] || res.rows || []) : [];
+    const hourlyRow = pickHourlyRow(stripRows);
+    if (hourlyRow && !selectedHourlyDate) selectedHourlyDate = hourlyRow.date;
+    const selDate = hourlyRow?.date || selectedHourlyDate;
+
     const top = document.getElementById("topSummary");
     const topOv = document.getElementById("topOverview");
-    if (top) top.innerHTML = res ? overview(res) : "";
+    if (top) top.innerHTML = res ? overview(res, selDate) : "";
     if (topOv) {
       if (res) {
-        const stripRows = res.byWindow[key] || res.rows || [];
-        topOv.innerHTML = dayStrip(stripRows, key);
+        // Cards first, then always-visible NWS-style hourly strip under them
+        const cards = dayStrip(stripRows, key, selDate);
+        const strip = hourlyRow
+          ? nwsHourlyStrip(hourlyRow.hourlySeries, hourlyRow.date, hourlyRow.hours, res.beach.name)
+          : "";
+        topOv.innerHTML = cards + strip;
       } else {
         topOv.innerHTML = "";
       }
     }
     const almEl = document.getElementById("topAlmanac");
     if (almEl) almEl.innerHTML = res ? almanacHtml(res) : "";
-    const stripRows = res ? (res.byWindow[key] || res.rows || []) : [];
-    const chartHtml = res
-      ? dayChart(stripRows, key, res.beach.name)
-      : "";
-    // Optional NWS-style hourly: prefer today (dOut===0), else first day with series
-    let nwsStripHtml = "";
-    if (res && stripRows.length) {
-      const today = stripRows.find(r => daysOut(r.date) === 0 && r.hourlySeries?.length) ||
-                    stripRows.find(r => r.hourlySeries?.length);
-      if (today) {
-        nwsStripHtml = nwsHourlyStrip(today.hourlySeries, today.date, today.hours, res.beach.name);
-      }
-    }
-    const chartsBlock = chartHtml + nwsStripHtml;
-    // Order in #out: Rip → beach header/meta → charts → detail table(s)
+    const chartHtml = res ? dayChart(stripRows, key, res.beach.name) : "";
+    // Order in #out: Rip → beach header/meta → multi-day charts → detail table(s)
     if (!res) {
       out.innerHTML = ripHtml();
-    } else if (sel.value === "ALL" || sel.value === "__all") {
-      // Rip → each beach header; charts sit under the primary beach header; then that beach's table
+    } else if (choice === "ALL" || choice === "__all") {
       out.innerHTML = ripHtml() + results.map(r => {
-        const parts = render(r, key);
-        const charts = (r.beach.name === res.beach.name) ? chartsBlock : "";
+        const parts = render(r, key, selDate);
+        const charts = (r.beach.name === res.beach.name) ? chartHtml : "";
         return parts.header + charts + parts.table;
       }).join("");
     } else {
-      const parts = render(res, key);
-      out.innerHTML = ripHtml() + parts.header + chartsBlock + parts.table;
+      const parts = render(res, key, selDate);
+      out.innerHTML = ripHtml() + parts.header + chartHtml + parts.table;
     }
     out.querySelectorAll("details").forEach(d => { if (openKeys.has(d.dataset.k)) d.open = true; });
+    bindDayClicks();
   }
   function refreshLabels() {
     const label = winLabel(currentWin);
@@ -1594,7 +1640,7 @@ if (typeof document !== "undefined") {
   }
   buildBeachList();
   refreshLabels();
-  sel.addEventListener("change", run);
+  sel.addEventListener("change", () => { selectedHourlyDate = null; run(); });
   winSel.addEventListener("change", () => {
     currentWin = winSel.value.split("-").map(Number); WIN_START = currentWin[0]; WIN_END = currentWin[1];
     refreshLabels();
