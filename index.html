@@ -1400,9 +1400,8 @@ if (typeof document !== "undefined") {
     svg += poly(pops, yP, "#93c5fd", {sw: 1.8, r: 2.4});
     // Cloud cover on top: thick dark solid
     svg += poly(skies, yP, "#374151", {sw: 3.2, r: 4});
-    // Red dash = rain NO-GO threshold (GO_RAIN_NOGO %); gold = cloud cover at sun NO-GO (100 - GO_SUN_MIN)
-    svg += hline(yP, GO_RAIN_NOGO, "#e05a47");
-    svg += hline(yP, 100 - GO_SUN_MIN, "#ca8a04");
+    // Single guide at 50%: proxy for both rain NO-GO (~45%) and cloud/sun NO-GO (50%)
+    svg += hline(yP, 50, "#e05a47");
     svg += `<text x="${W - padR - 4}" y="${y2 + 14}" text-anchor="end" font-size="11" font-weight="700" fill="#374151">Clouds</text>`;
     svg += `<text x="${W - padR - 4}" y="${y2 + 28}" text-anchor="end" font-size="10.5" fill="#60a5fa">% Rain</text>`;
 
