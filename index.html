@@ -1203,7 +1203,7 @@ if (typeof document !== "undefined") {
     const tTicks = [];
     for (let v = tLo; v <= tHi; v += 5) tTicks.push(v);
     const yT = scaleY(y1, panelH, tLo, tHi);
-    svg += panelFrame(y1, panelH, "Feels like (°F)", "°F", tTicks, yT);
+    svg += panelFrame(y1, panelH, "Feels like", "°F", tTicks, yT);
     svg += poly(highs, yT, "#d62728", {marker: "circle"});
     svg += poly(lows, yT, "#0072ce", {marker: "circle"});
     svg += poly(feels, yT, "#7e22ce", {marker: "square"});
