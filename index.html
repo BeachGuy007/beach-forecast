@@ -1379,7 +1379,7 @@ if (typeof document !== "undefined") {
     svg += `<text x="${W / 2}" y="30" text-anchor="middle" font-size="11" fill="#6b7280">yellow band = selected window · ${esc(feelsNote)}</text>`;
 
     // Panel 1: Feels-like (primary) + air temp (secondary)
-    svg += panel(y1, hPri, "Feels like", "°F", ticks(tLo, tHi, 10), yT);
+    svg += panel(y1, hPri, "Feels like", ticks(tLo, tHi, 10), yT);
     // Air temp first (underneath): thin dashed red
     if (feelsDiffers) {
       svg += poly(temps, yT, "#f87171", {sw: 1.6, r: 2.2, dash: "4 3"});
