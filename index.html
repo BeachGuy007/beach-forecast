@@ -1394,18 +1394,17 @@ if (typeof document !== "undefined") {
       svg += `<text x="${W - padR - 4}" y="${y1 + 28}" text-anchor="end" font-size="10.5" fill="#9ca3af">= Temp</text>`;
     }
 
-    // Panel 2: Cloud cover (primary) + PoP (secondary)
-    svg += panel(y2, hPri, "Cloud cover (%) — primary · PoP", "%", [0, 25, 50, 75, 100], yP);
-    // PoP underneath: thinner blue
+    // Panel 2: Clouds (primary) + rain probability (secondary)
+    svg += panel(y2, hPri, "Clouds (%) — primary · % Rain", "%", [0, 25, 50, 75, 100], yP);
+    // Rain probability underneath: thinner blue
     svg += poly(pops, yP, "#93c5fd", {sw: 1.8, r: 2.4});
-    // Sky cover on top: thick dark solid
+    // Cloud cover on top: thick dark solid
     svg += poly(skies, yP, "#374151", {sw: 3.2, r: 4});
+    // Red dash = rain NO-GO threshold (GO_RAIN_NOGO %); gold = cloud cover at sun NO-GO (100 - GO_SUN_MIN)
     svg += hline(yP, GO_RAIN_NOGO, "#e05a47");
-    // Sun GO threshold as sky cover max (100 - GO_SUN_MIN)
     svg += hline(yP, 100 - GO_SUN_MIN, "#ca8a04");
-    svg += `<text x="${W - padR - 4}" y="${y2 + 14}" text-anchor="end" font-size="11" font-weight="700" fill="#374151">Sky</text>`;
-    svg += `<text x="${W - padR - 4}" y="${y2 + 28}" text-anchor="end" font-size="10.5" fill="#60a5fa">PoP</text>`;
-    svg += `<text x="${padL + 6}" y="${y2 + 14}" font-size="9.5" fill="#ca8a04">sky NO-GO ≥${100 - GO_SUN_MIN}%</text>`;
+    svg += `<text x="${W - padR - 4}" y="${y2 + 14}" text-anchor="end" font-size="11" font-weight="700" fill="#374151">Clouds</text>`;
+    svg += `<text x="${W - padR - 4}" y="${y2 + 28}" text-anchor="end" font-size="10.5" fill="#60a5fa">% Rain</text>`;
 
     // Panel 3: QPF bars (inches)
     svg += panel(y3, hSec, "Precip amount (in)", "in", [0, pHi / 2, pHi].map(v => Math.round(v * 100) / 100), yQ);
