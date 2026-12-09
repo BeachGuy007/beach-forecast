@@ -1366,18 +1366,18 @@ if (typeof document !== "undefined") {
     const pVals = precipIn.filter(v => v != null && v > 0);
     const pHi = Math.max(0.1, pVals.length ? Math.ceil(Math.max(...pVals) * 20) / 20 : 0.2);
 
+    // Order: Temp → RH/Sky/PoP → Precip → Wind (bottom)
     const y1 = padT, y2 = y1 + panelH + gap, y3 = y2 + panelH + gap, y4 = y3 + panelH + gap;
     const yT = yScale(y1, panelH, tLo, tHi);
-    const yW = yScale(y2, panelH, 0, wHi);
-    const yP = yScale(y3, panelH, 0, 100);
-    const yQ = yScale(y4, panelH, 0, pHi);
+    const yP = yScale(y2, panelH, 0, 100);
+    const yQ = yScale(y3, panelH, 0, pHi);
+    const yW = yScale(y4, panelH, 0, wHi);
 
     let svg = `<text x="${W / 2}" y="16" text-anchor="middle" font-size="15" font-weight="700" fill="#0f172a">${esc(heading)}</text>`;
     svg += `<text x="${W / 2}" y="30" text-anchor="middle" font-size="11" fill="#6b7280">yellow band = selected window · ${esc(feelsNote)}</text>`;
 
     // Panel 1: Temperature + Feels-like
     svg += panel(y1, panelH, "Temperature & Feels-like (°F)", "°F", ticks(tLo, tHi, 10), yT);
-    // Draw temp solid red first; feels dashed purple on top when it differs
     svg += poly(temps, yT, "#dc2626", {sw: 2.4, r: 3.2});
     if (feelsDiffers) {
       svg += poly(feels, yT, "#7c3aed", {sw: 2, r: 2.6, dash: "5 3"});
@@ -1390,24 +1390,24 @@ if (typeof document !== "undefined") {
       svg += `<text x="${W - padR - 4}" y="${y1 + 28}" text-anchor="end" font-size="10.5" fill="#6b7280">= Feels</text>`;
     }
 
-    // Panel 2: Wind
-    svg += panel(y2, panelH, "Surface Wind (mph)", "mph", ticks(0, wHi, 5), yW);
-    svg += poly(winds, yW, "#0284c7", {sw: 2.2, r: 3});
-    svg += hline(yW, GO_WIND_NOGO, "#e05a47");
-
-    // Panel 3: RH / Sky / PoP
-    svg += panel(y3, panelH, "RH · Sky cover · Chance of precip (%)", "%", [0, 25, 50, 75, 100], yP);
+    // Panel 2: RH / Sky / PoP
+    svg += panel(y2, panelH, "RH · Sky cover · Chance of precip (%)", "%", [0, 25, 50, 75, 100], yP);
     svg += poly(rhs, yP, "#059669", {sw: 1.8, r: 2.6});
     svg += poly(skies, yP, "#6b7280", {sw: 1.8, r: 2.6, dash: "4 3"});
     svg += poly(pops, yP, "#2563eb", {sw: 2, r: 2.8});
     svg += hline(yP, GO_RAIN_NOGO, "#e05a47");
-    svg += `<text x="${W - padR - 4}" y="${y3 + 14}" text-anchor="end" font-size="10.5" fill="#059669">RH</text>`;
-    svg += `<text x="${W - padR - 4}" y="${y3 + 28}" text-anchor="end" font-size="10.5" fill="#6b7280">Sky</text>`;
-    svg += `<text x="${W - padR - 4}" y="${y3 + 42}" text-anchor="end" font-size="10.5" fill="#2563eb">PoP</text>`;
+    svg += `<text x="${W - padR - 4}" y="${y2 + 14}" text-anchor="end" font-size="10.5" fill="#059669">RH</text>`;
+    svg += `<text x="${W - padR - 4}" y="${y2 + 28}" text-anchor="end" font-size="10.5" fill="#6b7280">Sky</text>`;
+    svg += `<text x="${W - padR - 4}" y="${y2 + 42}" text-anchor="end" font-size="10.5" fill="#2563eb">PoP</text>`;
 
-    // Panel 4: QPF bars (inches)
-    svg += panel(y4, panelH, "Precip amount (in)", "in", [0, pHi / 2, pHi].map(v => Math.round(v * 100) / 100), yQ);
+    // Panel 3: QPF bars (inches)
+    svg += panel(y3, panelH, "Precip amount (in)", "in", [0, pHi / 2, pHi].map(v => Math.round(v * 100) / 100), yQ);
     svg += bars(precipIn, yQ, "#22c55e");
+
+    // Panel 4 (bottom): Surface Wind
+    svg += panel(y4, panelH, "Surface Wind (mph)", "mph", ticks(0, wHi, 5), yW);
+    svg += poly(winds, yW, "#0284c7", {sw: 2.2, r: 3});
+    svg += hline(yW, GO_WIND_NOGO, "#e05a47");
 
     // X axis labels
     const xTickY = y4 + panelH + 4;
