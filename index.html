@@ -1396,14 +1396,14 @@ if (typeof document !== "undefined") {
 
     // Panel 2: Clouds (primary) + rain probability (secondary)
     svg += panel(y2, hPri, "Clouds · Rain", "%", [0, 25, 50, 75, 100], yP);
-    // Rain probability underneath: thinner blue
-    svg += poly(pops, yP, "#93c5fd", {sw: 1.8, r: 2.4});
-    // Cloud cover on top: thick dark solid
+    // Rain probability underneath: stronger blue so it stays readable
+    svg += poly(pops, yP, "#2563eb", {sw: 2.2, r: 3});
+    // Cloud cover on top: thick dark solid (still primary)
     svg += poly(skies, yP, "#374151", {sw: 3.2, r: 4});
     // Single guide at 50%: proxy for both rain NO-GO (~45%) and cloud/sun NO-GO (50%)
     svg += hline(yP, 50, "#e05a47");
     svg += `<text x="${W - padR - 4}" y="${y2 + 14}" text-anchor="end" font-size="11" font-weight="700" fill="#374151">Clouds</text>`;
-    svg += `<text x="${W - padR - 4}" y="${y2 + 28}" text-anchor="end" font-size="10.5" fill="#60a5fa">% Rain</text>`;
+    svg += `<text x="${W - padR - 4}" y="${y2 + 28}" text-anchor="end" font-size="10.5" fill="#2563eb">% Rain</text>`;
 
     // Panel 3: QPF bars (inches)
     svg += panel(y3, hSec, "Rain amount", "in", [0, pHi / 2, pHi].map(v => Math.round(v * 100) / 100), yQ);
