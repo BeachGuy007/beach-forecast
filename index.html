@@ -18,12 +18,9 @@
  -->
 <style>
   :root{
+    color-scheme:light;
     --bg:#ffffff; --fg:#111111; --muted:#5f6670; --line:#cfd4da; --head:#eef2f7; --card:#fafbfc;
     --go:#0b6a0b; --nogo:#c62828; --unk:#666666; --bad:#c62828; --accent:#0047b3;
-  }
-  @media (prefers-color-scheme: dark){
-    :root{ --bg:#121417; --fg:#e8eaed; --muted:#9aa0a6; --line:#3a3f45; --head:#1e2328; --card:#181b1f;
-           --go:#4cc26b; --nogo:#ff6b6b; --unk:#a0a6ad; --bad:#ff6b6b; --accent:#7aa7ff; }
   }
   *{box-sizing:border-box}
   body{margin:0;padding:16px;background:var(--bg);color:var(--fg);font:14px/1.45 system-ui,-apple-system,Segoe UI,sans-serif}
@@ -1323,7 +1320,9 @@ if (typeof document !== "undefined") {
     const winSet = new Set(winHours || []);
     const dayTxt = new Date(date + "T12:00:00").toLocaleDateString("en-US", {weekday: "short", month: "short", day: "numeric"});
     const heading = `${beachName ? beachName + " · " : ""}${dayTxt} · blended hourly (NWS-style)`;
-    const LINE_COLOR = "#1d4ed8";
+    const LINE_COLOR = "#000000";   // data lines + markers
+    const THRESH_COLOR = "#d00000"; // dashed threshold lines
+    const BAR_COLOR = "#1d4ed8";    // rain amount bars
     const LINE_SW = 2.2;
     const LINE_R = 3.2;
 
@@ -1418,18 +1417,18 @@ if (typeof document !== "undefined") {
       svg += poly(temps, yT, LINE_COLOR, {sw: LINE_SW, r: LINE_R, dash: "4 3"});
     }
     svg += poly(feels, yT, LINE_COLOR, {sw: LINE_SW, r: LINE_R});
-    svg += hline(yT, GO_AVG_FEELS_MIN, LINE_COLOR);
+    svg += hline(yT, GO_AVG_FEELS_MIN, THRESH_COLOR);
 
     // Panel 2: Sun % (100 - clouds)
     svg += panel(y2, hPri, "Sun", "%", [0, 25, 50, 75, 100], yS);
     svg += poly(suns, yS, LINE_COLOR, {sw: LINE_SW, r: LINE_R});
-    svg += hline(yS, GO_SUN_MIN, LINE_COLOR);   // sun NO-GO threshold
+    svg += hline(yS, GO_SUN_MIN, THRESH_COLOR);   // sun NO-GO threshold
 
     // Panel 3: Rain % (line) + amount (bars) — same panel, dual scale
     svg += panel(y3, hSec, "Rain  ·  % & amount", "%", [0, 25, 50, 75, 100], yR);
-    svg += bars(precipIn, yQ, LINE_COLOR);
+    svg += bars(precipIn, yQ, BAR_COLOR);
     svg += poly(pops, yR, LINE_COLOR, {sw: LINE_SW, r: LINE_R});
-    svg += hline(yR, GO_RAIN_NOGO, LINE_COLOR);
+    svg += hline(yR, GO_RAIN_NOGO, THRESH_COLOR);
     [0, pHi / 2, pHi].forEach(v => {
       const y = yQ(v);
       if (y == null) return;
@@ -1440,7 +1439,7 @@ if (typeof document !== "undefined") {
     // Panel 4 (bottom): Surface Wind
     svg += panel(y4, hSec, "Wind", "mph", ticks(0, wHi, 5), yW);
     svg += poly(winds, yW, LINE_COLOR, {sw: LINE_SW, r: LINE_R});
-    svg += hline(yW, GO_WIND_NOGO, LINE_COLOR);
+    svg += hline(yW, GO_WIND_NOGO, THRESH_COLOR);
 
     // X axis labels
     const xTickY = y4 + hSec + 4;
