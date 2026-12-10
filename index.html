@@ -1378,7 +1378,7 @@ if (typeof document !== "undefined") {
 
     const temps = pts.map(p => p.temp), feels = pts.map(p => p.feels);
     const winds = pts.map(p => p.wind), rhs = pts.map(p => p.rh);
-    const skies = pts.map(p => p.sky), pops = pts.map(p => p.pop);
+    const suns = pts.map(p => p.sky == null ? null : Math.max(0, 100 - Math.round(p.sky))), pops = pts.map(p => p.pop);
     const precipIn = pts.map(p => p.precipMm != null ? p.precipMm / 25.4 : null);
 
     // NWS rule: feels == temp when 50 < T < 80 (no heat index / wind chill). Overlap is expected.
@@ -1396,12 +1396,12 @@ if (typeof document !== "undefined") {
     const pVals = precipIn.filter(v => v != null && v > 0);
     const pHi = Math.max(0.1, pVals.length ? Math.ceil(Math.max(...pVals) * 20) / 20 : 0.2);
 
-    // Taller panels for the two primary metrics (feels, sky); rain/wind stay compact
+    // Taller panels for the two primary metrics (feels, sun); rain/wind stay compact
     const hPri = panelH + 18, hSec = panelH - 6;
-    // Order: Feels → Clouds → Rain (% + amount, same panel) → Wind
+    // Order: Feels → Sun % → Rain (% + amount, same panel) → Wind
     const y1 = padT, y2 = y1 + hPri + gap, y3 = y2 + hPri + gap, y4 = y3 + hSec + gap;
     const yT = yScale(y1, hPri, tLo, tHi);
-    const yC = yScale(y2, hPri, 0, 100);          // clouds %
+    const yS = yScale(y2, hPri, 0, 100);          // sun % (100 - clouds)
     const yR = yScale(y3, hSec, 0, 100);          // rain % (left)
     const yQ = yScale(y3, hSec, 0, pHi);          // rain amount in (same panel)
     const yW = yScale(y4, hSec, 0, wHi);
@@ -1425,11 +1425,11 @@ if (typeof document !== "undefined") {
       svg += `<text x="${W - padR - 4}" y="${y1 + 28}" text-anchor="end" font-size="10.5" fill="#9ca3af">= Temp</text>`;
     }
 
-    // Panel 2: Clouds only
-    svg += panel(y2, hPri, "Clouds", "%", [0, 25, 50, 75, 100], yC);
-    svg += poly(skies, yC, "#374151", {sw: 3.2, r: 4});
-    svg += hline(yC, 50, "#e05a47");   // sun NO-GO proxy
-    svg += `<text x="${W - padR - 4}" y="${y2 + 14}" text-anchor="end" font-size="11" font-weight="700" fill="#374151">Clouds</text>`;
+    // Panel 2: Sun % (100 - clouds)
+    svg += panel(y2, hPri, "Sun %", "%", [0, 25, 50, 75, 100], yS);
+    svg += poly(suns, yS, "#d97706", {sw: 3.2, r: 4});
+    svg += hline(yS, GO_SUN_MIN, "#e05a47");   // sun NO-GO threshold
+    svg += `<text x="${W - padR - 4}" y="${y2 + 14}" text-anchor="end" font-size="11" font-weight="700" fill="#d97706">Sun %</text>`;
 
     // Panel 3: Rain % (line) + amount (bars) — same panel, dual scale
     // Left axis ticks from panel(); right-axis inch labels added below
@@ -1783,3 +1783,4 @@ if (typeof document !== "undefined") {
 </script>
 </body>
 </html>
+```[cite: 1]
