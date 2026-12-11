@@ -40,7 +40,8 @@ A rain-related reason always ends with *(check radar)*.
 - **Display only (never changes the call):** wind direction and onshore/offshore, rain amount,
   "thunder possible", and the rip-current level (a High risk shows a warning line).
 
-Water quality (bacteria) and the crowd model live only in the Python reports (not in this repo), so the
+Water quality (bacteria) is shown from Florida DOH Beach Water Quality detail pages (display only;
+it does not change the GO/NO-GO call). The crowd model lives only in the Python reports, so the
 Python e-mail can show NO-GO for a poor-water day that this page calls GO. Everything else is meant to match
 the Python reports exactly; the Python test suite runs this page's own `resolve()` and `decide()` against the
 Python on 400 random inputs to keep it that way.

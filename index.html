@@ -13,8 +13,9 @@
   >=80F, wind chill at <=50F and wind >3 mph, else air temperature). Sun % = 100 - cloud cover;
   rain = average of two source families (NWS and Open-Meteo). NWS hourly can force a NO-GO
   when rain is imminent. Tides use the same NOAA stations and minute offsets as the Python email.
-  Water quality attempts to read the Florida Healthy Beaches page directly (falling back to
-  a link if CORS blocks client requests). Crowd model stays in Python reports.
+  Water quality attempts to read the Florida Department of Health Beach Water Quality
+  detail pages directly (falling back to a link if CORS blocks client requests).
+  Crowd model stays in Python reports.
  -->
 <style>
   :root{
@@ -170,60 +171,81 @@ const TIDE_STATIONS = {
 };
 const tideStationCache = new Map(); // stationId|begin|end -> predictions by date
 
-/* Florida Healthy Beaches sample sites (same mapping as Python). */
+/* Florida DOH Beach Water Quality sample sites (official floridahealth.gov detail pages). */
 const BACTERIA_SITES = {
-  "Nokomis Beach": {county:"sarasota", site:"NOKOMIS BEACH", slug:"nokomis-beach", match:"exact"},
-  "Blind Pass Beach": {county:"sarasota", site:"BLIND PASS BEACH", slug:"blind-pass-beach", match:"exact"},
-  "Manasota Key Beach": {county:"sarasota", site:"MANASOTA KEY BEACH", slug:"manasota-key-beach", match:"exact"},
-  "Siesta Key": {county:"sarasota", site:"LIDO CASINO BEACH", slug:"lido-casino-beach", match:"nearest"},
-  "Lido Beach": {county:"sarasota", site:"LIDO CASINO BEACH", slug:"lido-casino-beach", match:"exact"},
-  "Fort DeSoto": {county:"pinellas", site:"FORT DESOTO NORTH BEACH", slug:"fort-desoto-north-beach", match:"exact"},
-  "Sunset Beach (Treasure Island)": {county:"pinellas", site:"INDIAN ROCKS BEACH", slug:"indian-rocks-beach", match:"nearest"},
-  "Pass-a-Grille Beach (South)": {county:"pinellas", site:"FORT DESOTO NORTH BEACH", slug:"fort-desoto-north-beach", match:"nearest"},
-  "Manatee/Holmes Beach": {county:"manatee", site:"MANATEE PUBLIC BEACH NORTH", slug:"manatee-public-beach-north", match:"exact"},
-  "Coquina": {county:"manatee", site:"COQUINA BEACH NORTH", slug:"coquina-beach-north", match:"exact"},
-  "Bean Point (Anna Maria)": {county:"manatee", site:"CITY OF ANNA MARIA - GULF BLVD", slug:"city-of-anna-maria-gulf-blvd", match:"exact"},
-  "Caspersen Beach": {county:"sarasota", site:"BROHARD PARK", slug:"brohard-park", match:"nearest"},
+  "Siesta Key": {county:"Sarasota", location:"SIESTA KEY BEACH", match:"exact"},
+  "Lido Beach": {county:"Sarasota", location:"LIDO CASINO BEACH", match:"exact"},
+  "Blind Pass Beach": {county:"Sarasota", location:"BLIND PASS BEACH", match:"exact"},
+  "Manasota Key Beach": {county:"Sarasota", location:"MANASOTA KEY BEACH", match:"exact"},
+  "Nokomis Beach": {county:"Sarasota", location:"NOKOMIS BEACH", match:"exact"},
+  "Manatee/Holmes Beach": {county:"Manatee", location:"MANATEE PUBLIC BEACH NORTH", match:"exact"},
+  "Bean Point (Anna Maria)": {county:"Manatee", location:"CITY OF ANNA MARIA - GULF BLVD", match:"exact"},
+  "Coquina": {county:"Manatee", location:"COQUINA BEACH NORTH", match:"exact"},
+  "Caspersen Beach": {county:"Sarasota", location:"BROHARD PARK", match:"nearest"},
+  "Fort DeSoto": {county:"Pinellas", location:"FORT DESOTO NORTH BEACH", match:"exact"},
+  "Pass-a-Grille Beach (South)": {county:"Pinellas", location:"PASS-A-GRILLE BEACH", match:"exact"},
+  "Sunset Beach (Treasure Island)": {county:"Pinellas", location:"INDIAN ROCKS BEACH", match:"nearest"},
 };
-const wqCache = new Map(); // slug -> string | null
+const wqCache = new Map(); // location key -> string | null
+function bacteriaKey(mapping) {
+  return `${mapping.county}|${mapping.location}`;
+}
 function bacteriaUrl(mapping) {
-  return `https://www.floridahealthybeaches.com/county/${mapping.county}/beach/${mapping.slug}`;
+  const loc = encodeURIComponent(mapping.location).replace(/%20/g, "+");
+  return `https://www.floridahealth.gov/community-environmental-public-health/environmental-public-health/water-quality/beach-water-quality/beach-detail/?County=${encodeURIComponent(mapping.county)}&SPLocation=${loc}`;
 }
 function bacteriaLabel(mapping) {
-  return mapping.site.toLowerCase().replace(/\b\w/g, c => c.toUpperCase());
+  return mapping.location.toLowerCase().replace(/\b\w/g, c => c.toUpperCase());
 }
 function parseWaterQualityHtml(html) {
   if (!html || typeof html !== "string") return null;
   try {
     const doc = typeof DOMParser !== "undefined" ? new DOMParser().parseFromString(html, "text/html") : null;
     const text = doc?.body?.innerText || doc?.body?.textContent || html.replace(/<[^>]+>/g, "\n");
+    // Prefer structured table rows: DATE + ENTEROCOCCUS CODE + ADVISORY
     const lines = text.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
-    const idx = lines.findIndex(l => /^current water quality status$/i.test(l));
-    if (idx >= 0) {
-      const status = lines[idx + 1] || "";
-      const desc = lines[idx + 2] || "";
-      return [lines[idx], status, desc].filter(Boolean).join("\n");
+    // Find first data-looking row after header (date like M/D/YYYY or MM/DD/YYYY)
+    const dateRe = /^(\d{1,2}\/\d{1,2}\/\d{4})$/;
+    for (let i = 0; i < lines.length - 2; i++) {
+      if (dateRe.test(lines[i])) {
+        const date = lines[i];
+        // Next non-empty may be the code (Good/Moderate/Poor) then Advisory (Yes/No)
+        let code = "", advisory = "";
+        for (let j = i + 1; j < Math.min(i + 6, lines.length); j++) {
+          const t = lines[j];
+          if (/^(Good|Moderate|Poor)$/i.test(t) && !code) code = t;
+          else if (/^(Yes|No)$/i.test(t) && code && !advisory) { advisory = t; break; }
+        }
+        if (code) {
+          const adv = advisory ? ` · Advisory: ${advisory}` : "";
+          return `${date}: ${code}${adv}`;
+        }
+      }
     }
-    const m = /Current Water Quality Status[\s\S]{0,300}/i.exec(text);
-    return m ? m[0].trim().split(/\r?\n/).map(s => s.trim()).filter(Boolean).slice(0, 3).join("\n") : null;
+    // Fallback: "Beach Samples for: ... Beach: NAME" + first Good/Moderate/Poor nearby
+    const m = /Beach Samples for:[\s\S]{0,80}?Beach:\s*([A-Z0-9 \-]+)/i.exec(text);
+    const codeM = /\b(Good|Moderate|Poor)\b/i.exec(text);
+    if (m && codeM) return `${m[1].trim()}: ${codeM[1]}`;
+    return null;
   } catch (_) {
     return null;
   }
 }
 async function fetchWaterQualityReading(mapping) {
   if (!mapping) return null;
-  if (wqCache.has(mapping.slug)) return wqCache.get(mapping.slug);
+  const key = bacteriaKey(mapping);
+  if (wqCache.has(key)) return wqCache.get(key);
   const url = bacteriaUrl(mapping);
   const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 10000);
   try {
     const r = await fetch(url, {signal: ctl.signal});
-    if (!r.ok) { wqCache.set(mapping.slug, null); return null; }
+    if (!r.ok) { wqCache.set(key, null); return null; }
     const html = await r.text();
     const reading = parseWaterQualityHtml(html);
-    wqCache.set(mapping.slug, reading);
+    wqCache.set(key, reading);
     return reading;
   } catch (_) {
-    wqCache.set(mapping.slug, null);
+    wqCache.set(key, null);
     return null;
   } finally {
     clearTimeout(timer);
@@ -1495,7 +1517,7 @@ if (typeof document !== "undefined") {
       const href = bacteriaUrl(mapping);
       const label = bacteriaLabel(mapping);
       const nearest = mapping.match === "nearest" ? ` <span class="small">(nearest)</span>` : "";
-      const reading = res.waterQuality || wqCache.get(mapping.slug);
+      const reading = res.waterQuality || wqCache.get(bacteriaKey(mapping));
       if (reading) {
         wqTxt = `Water quality (${esc(label)}${nearest}): <span style="white-space:pre-line">${esc(reading)}</span>`;
       } else {
