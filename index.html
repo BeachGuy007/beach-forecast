@@ -1273,22 +1273,19 @@ if (typeof document !== "undefined") {
     const y2 = y1 + panelH + sectionGap + titleGap;
     const yR = scaleY(y2, panelH, 0, 105);
     svg += panelFrame(y2, panelH, "Rain & Sun", "%", [0, 20, 40, 60, 80, 100], yR);
-    svg += area(rains, yR, "#3898ec", 0.28);
     svg += poly(rains, yR, "#0072ce", {marker: "circle", r: 3.6, sw: 2});
     svg += poly(suns, yR, "#f5b800", {marker: "square", r: 3.8, sw: 2});
     svg += hline(yR, 50, "#e05a47", "5 3", 1.5);  // shared sun/rain threshold
     svg += `<rect x="${W - padR - 216}" y="${y2 + 10}" width="206" height="70" rx="4" fill="#ffffff" fill-opacity="0.92" stroke="#d1d5db" stroke-width="1"/>`;
     [
-      {y: y2 + 24, swatchFill: "rgba(56,152,236,0.28)", color: "#0072ce", text: "Rain %"},
+      {y: y2 + 24, color: "#0072ce", marker: "circle", text: "Rain %"},
       {y: y2 + 46, color: "#f5b800", marker: "square", text: "Sun %"},
       {y: y2 + 68, color: "#e05a47", dash: "5 3", text: "Sun/Rain threshold (50%)"}
     ].forEach(it => {
       const lx1 = W - padR - 206, lx2 = lx1 + 24, mx = (lx1 + lx2) / 2;
-      if (it.swatchFill) svg += `<rect x="${lx1}" y="${it.y - 5}" width="24" height="10" fill="${it.swatchFill}" stroke="${it.color}" stroke-width="1.3"/>`;
-      else {
-        svg += `<line x1="${lx1}" x2="${lx2}" y1="${it.y}" y2="${it.y}" stroke="${it.color}" stroke-width="1.8" ${it.dash ? `stroke-dasharray="${it.dash}"` : ""}/>`;
-        if (it.marker === "square") svg += `<rect x="${mx - 4}" y="${it.y - 4}" width="8" height="8" fill="${it.color}"/>`;
-      }
+      svg += `<line x1="${lx1}" x2="${lx2}" y1="${it.y}" y2="${it.y}" stroke="${it.color}" stroke-width="1.8" ${it.dash ? `stroke-dasharray="${it.dash}"` : ""}/>`;
+      if (it.marker === "square") svg += `<rect x="${mx - 4}" y="${it.y - 4}" width="8" height="8" fill="${it.color}"/>`;
+      if (it.marker === "circle") svg += `<circle cx="${mx}" cy="${it.y}" r="3.6" fill="${it.color}"/>`;
       svg += `<text x="${lx2 + 8}" y="${it.y + 4}" font-size="11.5" font-weight="500" fill="#111827">${esc(it.text)}</text>`;
     });
 
@@ -1299,7 +1296,6 @@ if (typeof document !== "undefined") {
     for (let v = 0; v <= wMax; v += 5) wTicks.push(v);
     const yW = scaleY(y3, panelH, 0, wMax);
     svg += panelFrame(y3, panelH, "Wind Speed (window max)", "mph", wTicks, yW);
-    svg += area(winds, yW, "#87ceeb", 0.35);
     svg += poly(winds, yW, "#0088d1", {marker: "circle", r: 4, sw: 2.2});
     svg += hline(yW, GO_WIND_NOGO, "#e05a47", "5 3", 1.5);
     svg += `<rect x="${W - padR - 216}" y="${y3 + 10}" width="206" height="48" rx="4" fill="#ffffff" fill-opacity="0.92" stroke="#d1d5db" stroke-width="1"/>`;
