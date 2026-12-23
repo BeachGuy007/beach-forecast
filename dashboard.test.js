@@ -32,7 +32,7 @@ test("rain NO-GO ends with (check radar) exactly once", () => {
   assert.equal(both.label, "NO-GO");
   assert.equal(both.why.split("(check radar)").length - 1, 1);
   assert.ok(both.why.endsWith("(check radar)"));
-  assert.ok(T.decide({ avgFeels: 75, wind: 8, rain: 50, sun: 80, feelsLow: 74 }).why.includes("rain 50% ≥ 45% (check radar)"));
+  assert.ok(T.decide({ avgFeels: 75, wind: 8, rain: 50, sun: 80, feelsLow: 74 }).why.includes("rain 50% ≥ 50% (check radar)"));
 });
 
 test("non-rain reasons never mention radar", () => {
@@ -56,8 +56,8 @@ test("missing coldest-hour feels-like is UNKNOWN (not GO)", () => {
 
 test("close calls: only values that pass by a small margin", () => {
   const { T } = load();
-  assert.deepEqual(plain(T.closeCalls({ avgFeels: 75, feelsLow: 73, wind: 14, rain: 42, sun: 53 })),
-    ["feels 75° (limit 74°)", "coldest hour 73° (limit 72°)", "wind 14 mph (limit 15)", "rain 42% (limit 45%)", "sun 53% (limit 50%)"]);
+  assert.deepEqual(plain(T.closeCalls({ avgFeels: 75, feelsLow: 73, wind: 14, rain: 47, sun: 53 })),
+    ["feels 75° (limit 74°)", "coldest hour 73° (limit 72°)", "wind 14 mph (limit 15)", "rain 47% (limit 50%)", "sun 53% (limit 50%)"]);
   assert.deepEqual(plain(T.closeCalls({ avgFeels: 80, feelsLow: 78, wind: 8, rain: 10, sun: 90 })), []);
   assert.deepEqual(plain(T.closeCalls({ avgFeels: 73, feelsLow: 71, wind: 22, rain: 50, sun: 40 })), []);   // already failing
 });
