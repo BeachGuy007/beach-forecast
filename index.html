@@ -1166,7 +1166,7 @@ if (typeof document !== "undefined") {
     const lows  = rows.map(r => r.u?.feelsLow);
     const feels = rows.map(r => r.u?.feelsAvg);
     const rains = rows.map(r => r.rain);
-    const clouds = rows.map(r => r.sun == null ? null : Math.max(0, 100 - r.sun));
+    const suns = rows.map(r => r.sun);  // Sun % = 100 - cloud cover
     const winds = rows.map(r => r.u?.wind);
 
     function scaleY(y0, h, lo, hi) {
@@ -1269,19 +1269,21 @@ if (typeof document !== "undefined") {
       {label: `Feels NO-GO (${GO_AVG_FEELS_MIN}°)`, color: "#ea580c", dash: "7 4"}
     ]);
 
-    // Panel 2: Chance of Precipitation & Cloud Cover
+    // Panel 2: Chance of Precipitation & Sun % (100 - cloud cover)
     const y2 = y1 + panelH + sectionGap + titleGap;
     const yR = scaleY(y2, panelH, 0, 105);
-    svg += panelFrame(y2, panelH, "Chance of Precipitation & Cloud Cover", "%", [0, 20, 40, 60, 80, 100], yR);
+    svg += panelFrame(y2, panelH, "Chance of Precipitation & Sun %", "%", [0, 20, 40, 60, 80, 100], yR);
     svg += area(rains, yR, "#3898ec", 0.28);
     svg += poly(rains, yR, "#0072ce", {marker: "circle", r: 3.6, sw: 2});
-    svg += poly(clouds, yR, "#6b7280", {marker: "square", r: 3.8, sw: 2});
+    svg += poly(suns, yR, "#f5b800", {marker: "square", r: 3.8, sw: 2});
     svg += hline(yR, GO_RAIN_NOGO, "#e05a47", "5 3", 1.5);
-    svg += `<rect x="${W - padR - 216}" y="${y2 + 10}" width="206" height="70" rx="4" fill="#ffffff" fill-opacity="0.92" stroke="#d1d5db" stroke-width="1"/>`;
+    svg += hline(yR, GO_SUN_MIN, "#ca8a04", "5 3", 1.5);
+    svg += `<rect x="${W - padR - 216}" y="${y2 + 10}" width="206" height="90" rx="4" fill="#ffffff" fill-opacity="0.92" stroke="#d1d5db" stroke-width="1"/>`;
     [
       {y: y2 + 24, swatchFill: "rgba(56,152,236,0.28)", color: "#0072ce", text: "Rain %"},
-      {y: y2 + 46, color: "#6b7280", marker: "square", text: "Cloud %"},
-      {y: y2 + 68, color: "#e05a47", dash: "5 3", text: `Rain NO-GO (${GO_RAIN_NOGO}%)`}
+      {y: y2 + 46, color: "#f5b800", marker: "square", text: "Sun %"},
+      {y: y2 + 68, color: "#e05a47", dash: "5 3", text: `Rain NO-GO (${GO_RAIN_NOGO}%)`},
+      {y: y2 + 90, color: "#ca8a04", dash: "5 3", text: `Sun NO-GO (<${GO_SUN_MIN}%)`}
     ].forEach(it => {
       const lx1 = W - padR - 206, lx2 = lx1 + 24, mx = (lx1 + lx2) / 2;
       if (it.swatchFill) svg += `<rect x="${lx1}" y="${it.y - 5}" width="24" height="10" fill="${it.swatchFill}" stroke="${it.color}" stroke-width="1.3"/>`;
