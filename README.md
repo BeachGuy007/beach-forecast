@@ -20,7 +20,7 @@ Open the GitHub Pages site on any phone or tablet.
 | Average feels-like in the window | below 74°F |
 | Coldest hour (feels-like) | below 72°F |
 | Wind (window maximum) | 15 mph or more |
-| Rain | 45% or more |
+| Rain | 50% or more |
 | Sun | below 50% |
 | Rain imminent (today, NWS hourly, inside the window) | yes |
 | Red tide (FWC, 15 mi, last 8 days) | moderate or severe |

@@ -131,7 +131,7 @@ const SKY_NEUTRAL_WEIGHT = 0.50;
 const BLEND_NWS_WIND = 0.45;
 const BLEND_NWS = BLEND_NWS_TEMP;              // legacy alias
 const BATCH_SIZE = 2;                       // keep browser fetches bounded for All beaches
-const GO_AVG_FEELS_MIN = 74, GO_FEELS_LOW_MIN = 72, GO_WIND_NOGO = 15, GO_RAIN_NOGO = 45, GO_SUN_MIN = 50;
+const GO_AVG_FEELS_MIN = 74, GO_FEELS_LOW_MIN = 72, GO_WIND_NOGO = 15, GO_RAIN_NOGO = 50, GO_SUN_MIN = 50;
 const PRIMARY = "Siesta Key";
 const pointCache = new Map();               // key -> Promise of the NWS /points reply
 try {
@@ -1127,7 +1127,7 @@ if (typeof document !== "undefined") {
       src.map(([name, o]) => `<tr><th>${name}</th>${hrs.map(h => cell(o?.[h])).join("")}${cell(avgOf(o))}</tr>`).join("") + "</table>";
   }
   function dayIcon(r) {
-    if (r.rain != null && r.rain >= 45) return "⛈️";
+    if (r.rain != null && r.rain >= GO_RAIN_NOGO) return "⛈️";
     if (r.rain != null && r.rain >= 25) return "🌧️";
     if (r.sun != null && r.sun >= 70) return "☀️";
     if (r.sun != null && r.sun >= 40) return "⛅";
@@ -1276,14 +1276,12 @@ if (typeof document !== "undefined") {
     svg += area(rains, yR, "#3898ec", 0.28);
     svg += poly(rains, yR, "#0072ce", {marker: "circle", r: 3.6, sw: 2});
     svg += poly(suns, yR, "#f5b800", {marker: "square", r: 3.8, sw: 2});
-    svg += hline(yR, GO_RAIN_NOGO, "#e05a47", "5 3", 1.5);
-    svg += hline(yR, GO_SUN_MIN, "#ca8a04", "5 3", 1.5);
-    svg += `<rect x="${W - padR - 216}" y="${y2 + 10}" width="206" height="90" rx="4" fill="#ffffff" fill-opacity="0.92" stroke="#d1d5db" stroke-width="1"/>`;
+    svg += hline(yR, 50, "#e05a47", "5 3", 1.5);  // shared sun/rain threshold
+    svg += `<rect x="${W - padR - 216}" y="${y2 + 10}" width="206" height="70" rx="4" fill="#ffffff" fill-opacity="0.92" stroke="#d1d5db" stroke-width="1"/>`;
     [
       {y: y2 + 24, swatchFill: "rgba(56,152,236,0.28)", color: "#0072ce", text: "Rain %"},
       {y: y2 + 46, color: "#f5b800", marker: "square", text: "Sun %"},
-      {y: y2 + 68, color: "#e05a47", dash: "5 3", text: `Rain NO-GO (${GO_RAIN_NOGO}%)`},
-      {y: y2 + 90, color: "#ca8a04", dash: "5 3", text: `Sun NO-GO (<${GO_SUN_MIN}%)`}
+      {y: y2 + 68, color: "#e05a47", dash: "5 3", text: "Sun/Rain threshold (50%)"}
     ].forEach(it => {
       const lx1 = W - padR - 206, lx2 = lx1 + 24, mx = (lx1 + lx2) / 2;
       if (it.swatchFill) svg += `<rect x="${lx1}" y="${it.y - 5}" width="24" height="10" fill="${it.swatchFill}" stroke="${it.color}" stroke-width="1.3"/>`;
