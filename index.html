@@ -1272,7 +1272,7 @@ if (typeof document !== "undefined") {
     // Panel 2: Chance of Precipitation & Sun % (100 - cloud cover)
     const y2 = y1 + panelH + sectionGap + titleGap;
     const yR = scaleY(y2, panelH, 0, 105);
-    svg += panelFrame(y2, panelH, "Chance of Precipitation & Sun %", "%", [0, 20, 40, 60, 80, 100], yR);
+    svg += panelFrame(y2, panelH, "Rain & Sun %", "%", [0, 20, 40, 60, 80, 100], yR);
     svg += area(rains, yR, "#3898ec", 0.28);
     svg += poly(rains, yR, "#0072ce", {marker: "circle", r: 3.6, sw: 2});
     svg += poly(suns, yR, "#f5b800", {marker: "square", r: 3.8, sw: 2});
