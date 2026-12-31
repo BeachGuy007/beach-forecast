@@ -61,12 +61,10 @@
   .daycard .temps span:first-child{color:#d32f2f;font-weight:700}
   .daycard .temps span:last-child{color:#0072ce}
   .daycard .temp-bar{margin:4px 2px 2px;padding:0 1px}
-  .daycard .temp-bar-ends{display:flex;justify-content:space-between;font-size:9px;line-height:1.1;color:#5f6670;margin-bottom:2px}
-  .daycard .temp-bar-ends .lo{color:#0072ce}
-  .daycard .temp-bar-ends .hi{color:#d32f2f}
   .daycard .temp-bar-track{position:relative;height:6px;background:#e8ecf0;border-radius:3px;overflow:hidden}
   .daycard .temp-bar-fill{position:absolute;top:0;bottom:0;border-radius:3px;
     background:linear-gradient(90deg,#4fc3f7 0%,#66bb6a 35%,#ffca28 70%,#ef5350 100%)}
+  .daycard .temp-bar-range{font-size:9px;line-height:1.2;color:#5f6670;margin-top:2px}
   .daycard .calltag{font-weight:700;font-size:11px;margin:3px 0}
   .daycard .meta{font-size:10px;color:#5f6670}
   .daycard .sunicon{color:#f5b800}
@@ -1167,9 +1165,10 @@ if (typeof document !== "undefined") {
       if (feelsLow != null && feelsPeak != null) {
         const left = pct(feelsLow);
         const width = Math.max(2, pct(feelsPeak) - left);
-        // No per-card end numbers: grey track ends are the shared scale (all days), not this day's values.
+        // Day's own low→peak under the fill; grey track ends = shared scale across all days (see title).
         barHtml = `<div class="temp-bar">
           <div class="temp-bar-track"><div class="temp-bar-fill" style="left:${left.toFixed(1)}%;width:${width.toFixed(1)}%"></div></div>
+          <div class="temp-bar-range">${Math.round(feelsLow)}–${Math.round(feelsPeak)}°</div>
         </div>`;
       }
       return `<div class="daycard${sel}" data-date="${esc(r.date)}" role="button" tabindex="0" title="Show hourly strip for this day">
