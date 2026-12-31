@@ -1168,7 +1168,7 @@ if (typeof document !== "undefined") {
         // Day's own low→peak under the fill; grey track ends = shared scale across all days (see title).
         barHtml = `<div class="temp-bar">
           <div class="temp-bar-track"><div class="temp-bar-fill" style="left:${left.toFixed(1)}%;width:${width.toFixed(1)}%"></div></div>
-          <div class="temp-bar-range">${Math.round(feelsLow)}–${Math.round(feelsPeak)}°</div>
+          <div class="temp-bar-range">${Math.round(feelsLow)}–${Math.round(feelsPeak)}° (feels range)</div>
         </div>`;
       }
       return `<div class="daycard${sel}" data-date="${esc(r.date)}" role="button" tabindex="0" title="Show hourly strip for this day">
