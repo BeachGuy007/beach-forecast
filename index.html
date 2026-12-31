@@ -1149,13 +1149,10 @@ if (typeof document !== "undefined") {
       if (lo != null) lows.push(lo);
       if (hi != null) highs.push(hi);
     }
+    // Exact min→max of visible days so the coldest low and warmest peak touch the track ends.
     let scaleMin = lows.length ? Math.min(...lows) : 50;
     let scaleMax = highs.length ? Math.max(...highs) : 80;
-    // Small padding so bars never sit flush against the track ends; floor span so thin ranges still read.
-    const pad = Math.max(2, Math.round((scaleMax - scaleMin) * 0.08));
-    scaleMin = Math.floor(scaleMin - pad);
-    scaleMax = Math.ceil(scaleMax + pad);
-    if (scaleMax <= scaleMin) scaleMax = scaleMin + 10;
+    if (scaleMax <= scaleMin) scaleMax = scaleMin + 1;
     const span = scaleMax - scaleMin;
     const pct = v => Math.max(0, Math.min(100, ((v - scaleMin) / span) * 100));
 
