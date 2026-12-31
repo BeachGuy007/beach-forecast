@@ -60,6 +60,13 @@
   .daycard .icon{font-size:20px;line-height:1.2;margin:2px 0}
   .daycard .temps span:first-child{color:#d32f2f;font-weight:700}
   .daycard .temps span:last-child{color:#0072ce}
+  .daycard .temp-bar{margin:4px 2px 2px;padding:0 1px}
+  .daycard .temp-bar-ends{display:flex;justify-content:space-between;font-size:9px;line-height:1.1;color:#5f6670;margin-bottom:2px}
+  .daycard .temp-bar-ends .lo{color:#0072ce}
+  .daycard .temp-bar-ends .hi{color:#d32f2f}
+  .daycard .temp-bar-track{position:relative;height:6px;background:#e8ecf0;border-radius:3px;overflow:hidden}
+  .daycard .temp-bar-fill{position:absolute;top:0;bottom:0;border-radius:3px;
+    background:linear-gradient(90deg,#4fc3f7 0%,#66bb6a 35%,#ffca28 70%,#ef5350 100%)}
   .daycard .calltag{font-weight:700;font-size:11px;margin:3px 0}
   .daycard .meta{font-size:10px;color:#5f6670}
   .daycard .sunicon{color:#f5b800}
@@ -1135,21 +1142,50 @@ if (typeof document !== "undefined") {
   }
   function dayStrip(rows, winKey, selectedDate) {
     if (!rows || !rows.length) return "";
-    // Cards show feels avg / coldest feels (same numbers as the table, chart, and GO/NO-GO).
+    // Shared scale across visible days so the range bars are comparable (Weather Channel style).
+    const lows = [], highs = [];
+    for (const r of rows) {
+      const lo = r.u?.feelsLow, hi = r.u?.feelsPeak ?? r.u?.feelsAvg;
+      if (lo != null) lows.push(lo);
+      if (hi != null) highs.push(hi);
+    }
+    let scaleMin = lows.length ? Math.min(...lows) : 50;
+    let scaleMax = highs.length ? Math.max(...highs) : 80;
+    // Small padding so bars never sit flush against the track ends; floor span so thin ranges still read.
+    const pad = Math.max(2, Math.round((scaleMax - scaleMin) * 0.08));
+    scaleMin = Math.floor(scaleMin - pad);
+    scaleMax = Math.ceil(scaleMax + pad);
+    if (scaleMax <= scaleMin) scaleMax = scaleMin + 10;
+    const span = scaleMax - scaleMin;
+    const pct = v => Math.max(0, Math.min(100, ((v - scaleMin) / span) * 100));
+
+    // Cards show feels avg / coldest feels (same numbers as the table, chart, and GO/NO-GO)
+    // plus a normalized low→peak range bar under the temps line.
     const cards = rows.map(r => {
       const feelsAvg = r.u?.feelsAvg;
       const feelsLow = r.u?.feelsLow;
+      const feelsPeak = r.u?.feelsPeak ?? feelsAvg;
       const sel = r.date === selectedDate ? " selected" : "";
+      let barHtml = "";
+      if (feelsLow != null && feelsPeak != null) {
+        const left = pct(feelsLow);
+        const width = Math.max(2, pct(feelsPeak) - left);
+        barHtml = `<div class="temp-bar">
+          <div class="temp-bar-ends"><span class="lo">${Math.round(feelsLow)}°</span><span class="hi">${Math.round(feelsPeak)}°</span></div>
+          <div class="temp-bar-track"><div class="temp-bar-fill" style="left:${left.toFixed(1)}%;width:${width.toFixed(1)}%"></div></div>
+        </div>`;
+      }
       return `<div class="daycard${sel}" data-date="${esc(r.date)}" role="button" tabindex="0" title="Show hourly strip for this day">
         <div class="dlabel">${esc(dayLabel(r.date))}</div>
         <div class="icon">${dayIcon(r)}</div>
         <div class="temps"><span>${feelsAvg != null ? feelsAvg + "°" : "—"}</span> / <span>${feelsLow != null ? feelsLow + "°" : "—"}</span></div>
         <div class="meta" style="margin-top:1px">feels avg / coldest</div>
+        ${barHtml}
         <div class="calltag ${cls(r.label)}">${r.label}</div>
         <div class="meta">💦${f(r.rain, "%")} <span class="sunicon">☀</span>${f(r.sun, "%")}<br>≋${f(r.u?.wind)} mph</div>
       </div>`;
     }).join("");
-    return `<div class="daystrip-title">📅 ${winLabel(winKey.split("-").map(Number))} window — overview <span style="font-weight:400;color:var(--muted)">(feels avg / coldest · click a day for hourly)</span></div>
+    return `<div class="daystrip-title">📅 ${winLabel(winKey.split("-").map(Number))} window — overview <span style="font-weight:400;color:var(--muted)">(feels avg / coldest · range bar shared scale · click a day for hourly)</span></div>
       <div class="daystrip">${cards}</div>`;
   }
   function dayChart(rows, winKey, beachName = "") {
