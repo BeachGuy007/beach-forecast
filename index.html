@@ -1182,7 +1182,7 @@ if (typeof document !== "undefined") {
       </div>`;
     }).join("");
     const scaleNote = lows.length && highs.length
-      ? ` · bar = window feels low→peak on shared scale ${Math.round(scaleMin)}°–${Math.round(scaleMax)}°`
+      ? ` · bar = window feels low→peak on shared scale <strong style="color:#000;font-weight:700">${Math.round(scaleMin)}°–${Math.round(scaleMax)}°</strong>`
       : "";
     return `<div class="daystrip-title">📅 ${winLabel(winKey.split("-").map(Number))} window — overview <span style="font-weight:400;color:var(--muted)">(feels avg / coldest${scaleNote} · click a day for hourly)</span></div>
       <div class="daystrip">${cards}</div>`;
