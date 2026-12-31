@@ -1168,7 +1168,7 @@ if (typeof document !== "undefined") {
         const left = pct(feelsLow);
         const width = Math.max(2, pct(feelsPeak) - left);
         barHtml = `<div class="temp-bar">
-          <div class="temp-bar-ends"><span class="lo">${Math.round(feelsLow)}°</span><span class="hi">${Math.round(feelsPeak)}°</span></div>
+          <div class="temp-bar-ends"><span class="lo">${Math.round(feelsLow)}° lo</span><span class="hi">${Math.round(feelsPeak)}° pk</span></div>
           <div class="temp-bar-track"><div class="temp-bar-fill" style="left:${left.toFixed(1)}%;width:${width.toFixed(1)}%"></div></div>
         </div>`;
       }
@@ -1182,7 +1182,7 @@ if (typeof document !== "undefined") {
         <div class="meta">💦${f(r.rain, "%")} <span class="sunicon">☀</span>${f(r.sun, "%")}<br>≋${f(r.u?.wind)} mph</div>
       </div>`;
     }).join("");
-    return `<div class="daystrip-title">📅 ${winLabel(winKey.split("-").map(Number))} window — overview <span style="font-weight:400;color:var(--muted)">(feels avg / coldest · range bar shared scale · click a day for hourly)</span></div>
+    return `<div class="daystrip-title">📅 ${winLabel(winKey.split("-").map(Number))} window — overview <span style="font-weight:400;color:var(--muted)">(feels avg / coldest · bar = window feels low→peak, shared scale · click for hourly)</span></div>
       <div class="daystrip">${cards}</div>`;
   }
   function dayChart(rows, winKey, beachName = "") {
